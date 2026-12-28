@@ -142,17 +142,40 @@ private:
         g.Section(u.L(L"System and safety", L"システムヘルス"), 0);
         for (size_t i = 0; i < r.Checks.size(); ++i) {
             const Check check = static_cast<Check>(r.Checks[i].Id);
-            const bool guard = check == Check::AutoGuard && m.Platform.AutoGuard.value_or(0) != 0, more = guard || check == Check::Dwm;
+            const bool showGuard = check == Check::AutoGuard && ShowSensorGuardAction(m.Platform);
+            const bool guardFeedback = check == Check::AutoGuard && m.Guard.Result != sys::GuardActionResult::None;
+            const bool more = showGuard || guardFeedback || check == Check::Dwm;
             Item(u, r.Checks[i], more || i + 1 == r.Checks.size());
             if (check == Check::Dwm) { u.RestartDwm("healthdwm", &sure_, u.L(L"Restart DWM", L"DWM 再起動")); g.Divider(); }
-            if (!guard) continue;
-            const bool starting = m.Platform.UptimeSeconds < kGuardSeconds;
-            if (g.Button(Gui::Id("guard"), g.Row(44, 8), u.L(L"Clear AutoGuard", L"AutoGuard を解除"), false, m.Elevated && !starting)) u.Out.ClearGuard = true;
-            g.Note(starting ? u.L(L"The driver clears it by itself after a healthy minute. Check again in a few minutes.", L"正常なら約 1 分後にドライバーが自動で解除します。数分後に再診断してください。")
-                   : !m.Elevated ? u.L(L"Needs administrator rights: quit the app and start it with \"Run as administrator\".", L"管理者権限が必要です。アプリを終了し、「管理者として実行」で開いてください。")
-                                 : u.L(L"The last automatic start did not end well. After clearing, the sensors start again with the next start of Windows.", L"前回の自動起動が正常に終わりませんでした。解除すると、次の Windows 起動からセンサーが自動で始まります。"));
-            if (m.GuardFailed) g.Note(u.L(L"Windows did not accept the change.", L"設定を変更できませんでした。"), color::SignalText);
-            g.Divider();
+            if (!showGuard && !guardFeedback) continue;
+            if (showGuard) {
+                const bool bootGuard = SensorGuardRunningBootGuard(m.Platform);
+                const bool enabled = CanResetSensorGuard(m.Platform, m.Elevated) && !m.Diagnosing;
+                if (g.Button(Gui::Id("guard"), g.Row(44, 8), u.L(L"Reset AutoGuard & Start", L"AutoGuard リセット＆開始"), false, enabled)) u.Out.ClearGuard = true;
+                g.Note(bootGuard ? u.L(L"EpiSensorRpc is running its startup guard and clears it automatically after a healthy minute.", L"EpiSensorRpc は起動時ガード監視中です。正常なら約 1 分後に自動で解除されます。")
+                       : !m.Elevated ? u.L(L"Needs administrator rights: quit the app and start it with \"Run as administrator\".", L"管理者権限が必要です。アプリを終了し、「管理者として実行」で開いてください。")
+                       : m.Platform.SensorRpcState && *m.Platform.SensorRpcState != EpiRpcAutoBlocked && SensorRpcStoppedOrBlocked(*m.Platform.SensorRpcState)
+                                     ? u.L(L"EpiSensorRpc is not running. Clears AutoGuard and starts the sensor service immediately.", L"EpiSensorRpc が停止しています。AutoGuard をリセットし、センサーサービスをすぐ開始します。")
+                                     : u.L(L"Clears AutoGuard and starts EpiSensorRpc immediately without restarting Windows.", L"AutoGuard をリセットし、Windows を再起動せずに EpiSensorRpc をすぐ開始します。"));
+            }
+            if (guardFeedback) {
+                switch (m.Guard.Result) {
+                case sys::GuardActionResult::Ok:
+                    g.Note(u.L(L"AutoGuard was reset and EpiSensorRpc start was requested.", L"AutoGuard をリセットし、EpiSensorRpc の開始を実行しました。"), color::Success);
+                    break;
+                case sys::GuardActionResult::RegistryFailed:
+                    g.Note(Ui::Print(u.L(L"Could not reset AutoGuard in the registry (error %lu). Run as administrator.", L"レジストリの AutoGuard をリセットできませんでした（エラー %lu）。管理者として実行してください。"), m.Guard.Error), color::SignalText);
+                    break;
+                case sys::GuardActionResult::OpenFailed:
+                    g.Note(Ui::Print(u.L(L"AutoGuard was reset, but EpiSensorRpc could not be opened (error %lu).", L"AutoGuard はリセットしましたが、EpiSensorRpc に接続できませんでした（エラー %lu）。"), m.Guard.Error), color::SignalText);
+                    break;
+                case sys::GuardActionResult::StartFailed:
+                    g.Note(Ui::Print(u.L(L"AutoGuard was reset, but EpiSensorRpc refused to start (error %lu).", L"AutoGuard はリセットしましたが、EpiSensorRpc の開始に失敗しました（エラー %lu）。"), m.Guard.Error), color::SignalText);
+                    break;
+                default: break;
+                }
+            }
+            if (i + 1 != r.Checks.size()) g.Divider();
         }
     }
 

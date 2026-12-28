@@ -33,6 +33,27 @@ inline constexpr int kSocGood = 750, kSocWarn = 850, kBatteryGood = 400, kBatter
 // EpiSensorRpc sets its guard by itself at the start and clears it after a healthy minute.
 inline constexpr uint64_t kGuardSeconds = 180;
 
+inline bool SensorRpcActive(DWORD state) { return sys::SensorRpcStateActive(state); }
+inline bool SensorRpcStoppedOrBlocked(DWORD state)
+{
+    return state == EpiRpcAutoBlocked || state == EpiRpcStopped || state == EpiRpcNoFiles ||
+           state == EpiRpcSmmuRefused || state == EpiRpcNoChannel || state == EpiRpcNoMemory ||
+           state == EpiRpcGaveUp || state == EpiRpcBusy;
+}
+inline bool ShowSensorGuardAction(const sys::PlatformInfo& p)
+{
+    return p.AutoGuard.value_or(0) != 0 || (p.SensorRpcState && SensorRpcStoppedOrBlocked(*p.SensorRpcState));
+}
+inline bool SensorGuardRunningBootGuard(const sys::PlatformInfo& p)
+{
+    if (p.SensorRpcState) return p.AutoGuard.value_or(0) != 0 && SensorRpcActive(*p.SensorRpcState) && p.UptimeSeconds < kGuardSeconds;
+    return p.AutoGuard.value_or(0) != 0 && p.UptimeSeconds < kGuardSeconds;
+}
+inline bool CanResetSensorGuard(const sys::PlatformInfo& p, bool elevated)
+{
+    return elevated && ShowSensorGuardAction(p) && !SensorGuardRunningBootGuard(p);
+}
+
 constexpr Grade GradeOf(int value, int good, int warn) { return value <= good ? Grade::Ok : value <= warn ? Grade::Warn : Grade::Error; }
 
 // "1.0.0.7" as a number to compare. 0: no version.
@@ -172,9 +193,40 @@ private:
             if (m_.Devices.CameraConflict()) return Set(h, Grade::Error, L(L"collides with EpiCamAvs, disable one", L"EpiCamAvs と競合します。片方を無効にしてください"));
             return Set(h, Grade::Warn, L(L"test driver is on, no cameras in Windows", L"テスト用が有効です（カメラアプリは使えません）"));
         case sys::kDevSensorRpc:
+            if (m_.Platform.SensorRpcState) {
+                const DWORD st = *m_.Platform.SensorRpcState;
+                const bool guard = m_.Platform.AutoGuard.value_or(0) != 0;
+                if (st == EpiRpcAutoBlocked) return Set(h, Grade::Warn, L(L"AutoGuard: automatic start is skipped", L"AutoGuard: 自動起動スキップ中"));
+                if (SensorRpcStoppedOrBlocked(st)) return Set(h, Grade::Warn, SensorRpcStateText(st));
+                if (SensorRpcActive(st)) {
+                    if (guard) return Set(h, Grade::Warn, SensorRpcStateText(st) + (m_.Platform.UptimeSeconds < kGuardSeconds ? L(L" (AutoGuard active during startup)", L"（起動時 AutoGuard 監視中）") : L(L" (AutoGuard still set)", L"（AutoGuard が残っています）")));
+                    return Set(h, st == EpiRpcRetrying ? Grade::Warn : Grade::Ok, SensorRpcStateText(st));
+                }
+                return Set(h, guard ? Grade::Warn : Grade::Ok, guard ? SensorRpcStateText(st) + L(L" (AutoGuard is set)", L"（AutoGuard セット中）") : SensorRpcStateText(st));
+            }
             if (m_.Platform.AutoGuard.value_or(0) != 0) return Set(h, Grade::Warn, GuardText());
             return;
         default: return;
+        }
+    }
+    std::wstring SensorRpcStateText(DWORD state) const
+    {
+        switch (state) {
+        case EpiRpcIdle: return L(L"idle", L"待機中");
+        case EpiRpcWaitingFiles: return L(L"waiting for sensor files", L"センサーファイル待機中");
+        case EpiRpcWaitingChannel: return L(L"waiting for ADSP channel", L"ADSP チャネル待機中");
+        case EpiRpcAttaching: return L(L"attaching to ADSP", L"ADSP に接続中");
+        case EpiRpcListening: return L(L"listening", L"接続済み");
+        case EpiRpcRetrying: return L(L"retrying ADSP connection", L"ADSP 再接続中");
+        case EpiRpcStopped: return L(L"stopped", L"停止中");
+        case EpiRpcNoFiles: return L(L"sensor files missing", L"センサーファイルがありません");
+        case EpiRpcSmmuRefused: return L(L"SMMU check refused", L"SMMU チェックで拒否");
+        case EpiRpcNoChannel: return L(L"ADSP channel unavailable", L"ADSP チャネル未接続");
+        case EpiRpcNoMemory: return L(L"out of memory", L"メモリ不足");
+        case EpiRpcGaveUp: return L(L"gave up after ADSP refusals", L"ADSP 拒否により停止");
+        case EpiRpcBusy: return L(L"ADSP busy (restart needed)", L"ADSP ビジー（再起動が必要）");
+        case EpiRpcAutoBlocked: return L(L"automatic start is skipped (AutoBlocked)", L"自動起動スキップ中（AutoBlocked）");
+        default: return Ui::Print(L(L"state %lu", L"状態 %lu"), state);
         }
     }
     std::wstring GuardText() const
@@ -231,6 +283,29 @@ private:
         case Check::AutoGuard:
             name(L"EpiSensorRpc AutoGuard");
             if (!p.Known) h.Note = L(L"checking\u2026", L"確認中\u2026");
+            else if (p.SensorRpcState) {
+                const DWORD st = *p.SensorRpcState;
+                const std::wstring prefix = p.AutoGuard ? std::to_wstring(*p.AutoGuard) + L": " : L"";
+                if (st == EpiRpcAutoBlocked) {
+                    h.Is = Grade::Warn;
+                    h.Note = prefix + L(L"automatic start is skipped (AutoBlocked)", L"自動起動スキップ中（AutoBlocked）");
+                } else if (SensorRpcStoppedOrBlocked(st)) {
+                    h.Is = Grade::Warn;
+                    h.Note = prefix + SensorRpcStateText(st);
+                } else if (p.AutoGuard.value_or(0) != 0) {
+                    h.Is = Grade::Warn;
+                    if (SensorRpcActive(st))
+                        h.Note = std::to_wstring(*p.AutoGuard) + (p.UptimeSeconds < kGuardSeconds ? L(L": startup guard active while running (", L": 起動時ガード監視中（") : L(L": still set while running (", L": 稼働中ですが解除されていません（")) + SensorRpcStateText(st) + L(L")", L"）");
+                    else
+                        h.Note = std::to_wstring(*p.AutoGuard) + L": " + SensorRpcStateText(st);
+                } else if (!p.AutoGuard) {
+                    h.Is = Grade::Skipped;
+                    h.Note = L(L"not set", L"未設定");
+                } else {
+                    h.Is = Grade::Ok;
+                    h.Note = L"0" + std::wstring(L(L" (", L"（")) + SensorRpcStateText(st) + L(L")", L"）");
+                }
+            }
             else if (!p.AutoGuard) { h.Is = Grade::Skipped; h.Note = L(L"not set", L"未設定"); }
             else { h.Is = *p.AutoGuard == 0 ? Grade::Ok : Grade::Warn; h.Note = *p.AutoGuard == 0 ? std::wstring(L"0") : std::to_wstring(*p.AutoGuard) + (p.UptimeSeconds < kGuardSeconds ? L(L": normal in the first minutes", L": 起動直後は正常です") : L(L": automatic start is skipped", L": 自動起動スキップ中")); }
             break;

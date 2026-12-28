@@ -485,7 +485,7 @@ private:
         model_.Studios = r.Studios;
         model_.Scanned = r.Known;
         model_.Platform = r.Platform;
-        model_.GuardFailed = r.GuardFailed;
+        model_.Guard = r.Guard;
         if (r.DiagnoseNumber == diagnoseSent_) model_.Diagnosing = false;
         if (r.RateNumber == rateSent_) { model_.WantedHz = 0; model_.RateError = r.RateError; }
     }

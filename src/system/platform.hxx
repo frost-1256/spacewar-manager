@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
 // How Windows itself is set up, for the diagnostics page: test signing, the desktop window manager, and
-// the registry values that spacewar-doctor.ps1 checks as well. Reads only, except ClearSensorGuard().
+// the registry values that spacewar-doctor.ps1 checks as well. Reads only, except ResetAndStartSensorRpc().
 #pragma once
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include "../ioctl/layout.hxx"
 #include <winternl.h>
 #include <cstdint>
 #include <optional>
@@ -16,12 +16,19 @@
 namespace epi {
 namespace sys {
 
+enum class GuardActionResult { None, Ok, RegistryFailed, OpenFailed, StartFailed };
+struct GuardOutcome {
+    GuardActionResult Result = GuardActionResult::None;
+    DWORD Error = ERROR_SUCCESS;
+};
+
 struct PlatformInfo {
     bool Known = false;
     int64_t At = 0;                             // seconds since 1970
     std::optional<bool> TestSigning;
     int DwmMb = -1;                             // working set, -1: not known
     std::optional<DWORD> AutoGuard, SleepStudyDisabled, HibernateEnabled, SlateMode, Qci2cStart;
+    std::optional<DWORD> SensorRpcState;        // EPIRPC_STATE from \\.\EpiSensorRpc, empty if unavailable
     uint64_t UptimeSeconds = 0;
     std::wstring Windows;                       // "10.0.26100.1234"
 };
@@ -34,16 +41,66 @@ inline std::optional<DWORD> ReadNumber(const wchar_t* key, const wchar_t* value)
     if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_DWORD, nullptr, &data, &size) != ERROR_SUCCESS) return {};
     return data;
 }
-// Needs administrator rights. Counts from the next start of the driver on.
+inline bool SensorRpcStateActive(DWORD state)
+{
+    return state == EpiRpcWaitingFiles || state == EpiRpcWaitingChannel || state == EpiRpcAttaching || state == EpiRpcListening || state == EpiRpcRetrying;
+}
+// Read-only live query of \\.\EpiSensorRpc. Returns empty if absent, access-denied, or ABI mismatch.
+inline std::optional<DWORD> ReadSensorRpcState()
+{
+    HANDLE device = CreateFileW(EPIRPC_WIN32_PATH, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (device == INVALID_HANDLE_VALUE) return {};
+    EPIRPC_STATUS status = {};
+    DWORD returned = 0;
+    const BOOL ok = DeviceIoControl(device, IOCTL_EPIRPC_STATUS, nullptr, 0, &status, sizeof(status), &returned, nullptr);
+    CloseHandle(device);
+    if (!ok || returned != sizeof(status) || status.Version != EPIRPC_VERSION) return {};
+    return status.State;
+}
+// Needs administrator rights. Persists AutoGuard = 0 across reboots via RegFlushKey().
 inline LSTATUS ClearSensorGuard()
 {
     HKEY key = nullptr;
-    LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSensorParameters, 0, KEY_SET_VALUE, &key);
+    LSTATUS status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, kSensorParameters, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, &key);
     if (status != ERROR_SUCCESS) return status;
     const DWORD zero = 0;
     status = RegSetValueExW(key, L"AutoGuard", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&zero), sizeof(zero));
+    if (status == ERROR_SUCCESS) status = RegFlushKey(key);
     RegCloseKey(key);
     return status;
+}
+// Clears AutoGuard (flushed) and sends IOCTL_EPIRPC_START so EpiSensorRpc attaches immediately without reboot.
+inline GuardOutcome ResetAndStartSensorRpc()
+{
+    const LSTATUS regStatus = ClearSensorGuard();
+    if (regStatus != ERROR_SUCCESS) return {GuardActionResult::RegistryFailed, static_cast<DWORD>(regStatus)};
+
+    HANDLE device = CreateFileW(EPIRPC_WIN32_PATH, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (device == INVALID_HANDLE_VALUE) return {GuardActionResult::OpenFailed, GetLastError()};
+
+    DWORD returned = 0;
+    const BOOL started = DeviceIoControl(device, IOCTL_EPIRPC_START, nullptr, 0, nullptr, 0, &returned, nullptr);
+    const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
+    if (!started) {
+        EPIRPC_STATUS current = {};
+        DWORD outBytes = 0;
+        const bool alreadyActive = DeviceIoControl(device, IOCTL_EPIRPC_STATUS, nullptr, 0, &current, sizeof(current), &outBytes, nullptr) &&
+                                   outBytes == sizeof(current) && current.Version == EPIRPC_VERSION && SensorRpcStateActive(current.State);
+        CloseHandle(device);
+        return alreadyActive ? GuardOutcome{GuardActionResult::Ok, ERROR_SUCCESS} : GuardOutcome{GuardActionResult::StartFailed, startError};
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        Sleep(100);
+        EPIRPC_STATUS status = {};
+        DWORD outBytes = 0;
+        if (!DeviceIoControl(device, IOCTL_EPIRPC_STATUS, nullptr, 0, &status, sizeof(status), &outBytes, nullptr)) break;
+        if (outBytes != sizeof(status) || status.Version != EPIRPC_VERSION) break;
+        if (status.State != EpiRpcAutoBlocked && status.State != EpiRpcIdle &&
+            (status.State == EpiRpcListening || status.State >= EpiRpcStopped)) break;
+    }
+    CloseHandle(device);
+    return {GuardActionResult::Ok, ERROR_SUCCESS};
 }
 
 namespace detail {
@@ -97,6 +154,7 @@ inline PlatformInfo ReadPlatform(int64_t now)
     out.TestSigning = ReadTestSigning();
     out.DwmMb = ReadDwmMb();
     out.AutoGuard = ReadNumber(kSensorParameters, L"AutoGuard");
+    out.SensorRpcState = ReadSensorRpcState();
     out.SleepStudyDisabled = ReadNumber(L"SYSTEM\\CurrentControlSet\\Control\\Power", L"SleepStudyDisabled");
     out.HibernateEnabled = ReadNumber(L"SYSTEM\\CurrentControlSet\\Control\\Power", L"HibernateEnabled");
     out.SlateMode = ReadNumber(L"SYSTEM\\CurrentControlSet\\Control\\PriorityControl", L"ConvertibleSlateMode");

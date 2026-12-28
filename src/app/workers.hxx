@@ -554,7 +554,8 @@ public:
         uint32_t Legacy = 0, Studios = 0;
         LONG RateError = DISP_CHANGE_SUCCESSFUL;
         uint32_t RateNumber = 0;                // of the last SetRate()
-        bool RotationFailed = false, Known = false, GuardFailed = false;
+        bool RotationFailed = false, Known = false;
+        sys::GuardOutcome Guard;
         sys::PlatformInfo Platform;             // only after Diagnose()
         uint32_t DiagnoseNumber = 0;            // of the last one
     };
@@ -589,7 +590,7 @@ private:
             lock.unlock();
             if (hz != 0) { now.RateError = sys::SetRate(sys::ReadDisplay(window_), hz); now.RateNumber = number; }
             if (rotation) now.RotationFailed = sys::WriteRotation(*rotation) != ERROR_SUCCESS;
-            if (diagnose) now.GuardFailed = clear && sys::ClearSensorGuard() != ERROR_SUCCESS;
+            if (diagnose) now.Guard = clear ? sys::ResetAndStartSensorRpc() : sys::GuardOutcome{};
             now.Display = sys::ReadDisplay(window_);
             now.Rotation = sys::ReadRotation();
             if (scan) {

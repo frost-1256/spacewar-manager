@@ -15,6 +15,7 @@
 #include "epihaptics_ioctl.h"
 #include "epiflash_ioctl.h"
 #include "ft3680_ioctl.h"
+#include "episensorrpc_ioctl.h"
 
 #define EPI_LAYOUT(type, size) static_assert(sizeof(type) == (size), #type)
 #define EPI_FIELD(type, field, offset) static_assert(offsetof(type, field) == (offset), #type "." #field)
@@ -107,6 +108,24 @@ EPI_LAYOUT(FT3680_PROXIMITY, 4);
 EPI_IOCTL(IOCTL_FT3680_STATUS, 0x8E666000);
 EPI_IOCTL(IOCTL_FT3680_SET_CONFIG, 0x8E66A004);
 EPI_IOCTL(IOCTL_FT3680_SET_PROXIMITY, 0x8E66A008);
+
+// EpiSensorRpc, interface version 2
+static_assert(EPIRPC_VERSION == 2, "EpiSensorRpc");
+static_assert(EpiRpcIdle == 0 && EpiRpcListening == 4 && EpiRpcStopped == 6 && EpiRpcAutoBlocked == 13, "EpiSensorRpc");
+EPI_LAYOUT(epi::smmu::Stream, 64);
+EPI_LAYOUT(epi::smmu::Report, 280);
+EPI_LAYOUT(EPIRPC_STATUS, 328);
+EPI_FIELD(EPIRPC_STATUS, State, 4);
+EPI_FIELD(EPIRPC_STATUS, AutoAttach, 8);
+EPI_FIELD(EPIRPC_STATUS, Smmu, 48);
+EPI_LAYOUT(EPIRPC_LOG_LINE, 144);
+EPI_LAYOUT(EPIRPC_LOG, 4040);
+EPI_IOCTL(IOCTL_EPIRPC_SMMU, 0x0022E404);
+EPI_IOCTL(IOCTL_EPIRPC_START, 0x0022E408);
+EPI_IOCTL(IOCTL_EPIRPC_STOP, 0x0022E40C);
+EPI_IOCTL(IOCTL_EPIRPC_STATUS, 0x0022E410);
+EPI_IOCTL(IOCTL_EPIRPC_LOG, 0x0022E414);
+EPI_IOCTL(IOCTL_EPIRPC_RESTARTED, 0x0022E418);
 
 #undef EPI_LAYOUT
 #undef EPI_FIELD

@@ -387,10 +387,55 @@ static void Diagnosis()
     r = run(m);
     CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn && r.Warn() == 2 && r.Ok() == r.Total() - 2 && r.Worst() == Grade::Warn);
     CHECK(check(m, Check::AutoGuard).Note.find(L"skipped") != std::wstring::npos);
+    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
     m.Platform.UptimeSeconds = 60;
     CHECK(check(m, Check::AutoGuard).Note.find(L"normal") != std::wstring::npos);
+    CHECK(ShowSensorGuardAction(m.Platform) && SensorGuardRunningBootGuard(m.Platform) && !CanResetSensorGuard(m.Platform, true));
     m.Platform.AutoGuard.reset();
     CHECK(check(m, Check::AutoGuard).Is == Grade::Skipped);
+    CHECK(!ShowSensorGuardAction(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+
+    // Live \\.\EpiSensorRpc states override the uptime heuristic.
+    m = good;
+    m.Platform.AutoGuard = 1;
+    m.Platform.UptimeSeconds = 20;
+    m.Platform.SensorRpcState = EpiRpcAutoBlocked;
+    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
+    CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
+    CHECK(check(m, Check::AutoGuard).Note.find(L"AutoBlocked") != std::wstring::npos);
+
+    for (const DWORD stopped : {static_cast<DWORD>(EpiRpcStopped), static_cast<DWORD>(EpiRpcNoFiles), static_cast<DWORD>(EpiRpcSmmuRefused),
+                                static_cast<DWORD>(EpiRpcNoChannel), static_cast<DWORD>(EpiRpcNoMemory), static_cast<DWORD>(EpiRpcGaveUp), static_cast<DWORD>(EpiRpcBusy)}) {
+        m = good;
+        m.Platform.AutoGuard = 0;
+        m.Platform.UptimeSeconds = 15;
+        m.Platform.SensorRpcState = stopped;
+        CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
+        CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
+        for (const bool japanese : {false, true}) {
+            const std::wstring rep = ReportText(m, japanese);
+            for (const wchar_t* part : {L"SECRET", L"\\", L"ROOT", L"ACPI", L"@"}) CHECK(rep.find(part) == std::wstring::npos);
+        }
+    }
+
+    for (const DWORD active : {static_cast<DWORD>(EpiRpcWaitingFiles), static_cast<DWORD>(EpiRpcWaitingChannel), static_cast<DWORD>(EpiRpcAttaching),
+                               static_cast<DWORD>(EpiRpcListening), static_cast<DWORD>(EpiRpcRetrying)}) {
+        m = good;
+        m.Platform.AutoGuard = 1;
+        m.Platform.UptimeSeconds = 30;
+        m.Platform.SensorRpcState = active;
+        CHECK(ShowSensorGuardAction(m.Platform) && SensorGuardRunningBootGuard(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+        CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
+        m.Platform.UptimeSeconds = kGuardSeconds;
+        CHECK(!SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true));
+    }
+
+    m = good;
+    m.Platform.AutoGuard = 0;
+    m.Platform.SensorRpcState = EpiRpcListening;
+    CHECK(!ShowSensorGuardAction(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+    CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Ok && check(m, Check::AutoGuard).Is == Grade::Ok);
+    CHECK(item(m, sys::kDevSensorRpc).Note.find(L"listening") != std::wstring::npos);
 
     for (const auto& [mb, grade] : std::initializer_list<std::pair<int, Grade>>{{-1, Grade::Skipped}, {299, Grade::Ok}, {300, Grade::Warn}, {450, Grade::Warn}, {451, Grade::Error}}) { m = good; m.Platform.DwmMb = mb; CHECK(check(m, Check::Dwm).Is == grade); }
     for (const auto& [heat, grade] : std::initializer_list<std::pair<LONG, Grade>>{{750, Grade::Ok}, {751, Grade::Warn}, {850, Grade::Warn}, {851, Grade::Error}}) { m = good; m.Port.Thermal.HottestDeciC = heat; CHECK(check(m, Check::SocHeat).Is == grade); }
@@ -606,7 +651,7 @@ static void TouchWake()
 {
     Settings defaults;
     CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
-    CHECK(std::wstring(kVersion) == L"1.0.0.5");
+    CHECK(std::wstring(kVersion) == L"1.0.0.6");
 
     // Truth table for event-driven proximity subscription (zero idle power).
     CHECK(!NeedProximitySubscription(false, false, false));

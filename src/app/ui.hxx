@@ -56,7 +56,8 @@ struct Model {
     bool RotationFailed = false, DwmFailed = false;
     bool AutoStart = false, AutoStartFailed = false;
     sys::PlatformInfo Platform;                 // read when the diagnostics page is opened
-    bool Diagnosing = false, GuardFailed = false;
+    bool Diagnosing = false;
+    sys::GuardOutcome Guard;
     int Copied = 0;                             // the report: 1 it is in the clipboard, -1 it did not work
     uint32_t Legacy = 0, Studios = 0;           // bit n: autostart entry, running window of ui::kLegacyValues[n]
 };

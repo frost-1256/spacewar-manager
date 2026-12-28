@@ -98,7 +98,8 @@ static void ShareOn(Model* m, Settings* s)
 // The sensors do not start any more, the touch driver has failed, and the desktop has grown.
 static void Degrade(Model* m)
 {
-    m->Platform.AutoGuard = 1; m->Platform.DwmMb = 512; m->Platform.HibernateEnabled = 1; m->Platform.SleepStudyDisabled.reset(); m->Platform.Qci2cStart = 3;
+    m->Platform.AutoGuard = 1; m->Platform.SensorRpcState = EpiRpcAutoBlocked; m->Platform.UptimeSeconds = 25;
+    m->Platform.DwmMb = 512; m->Platform.HibernateEnabled = 1; m->Platform.SleepStudyDisabled.reset(); m->Platform.Qci2cStart = 3;
     m->Devices.Devices[sys::kDevTouch].State = sys::Health::Fault; m->Devices.Devices[sys::kDevTouch].Problem = 10;
     m->Devices.Devices[sys::kDevAudio] = {};
     m->Devices.Devices[sys::kDevPort].Version = L"1.0.0.6";
@@ -344,9 +345,15 @@ static void States(int language, int half)
         r.M.Flash.Error = ERROR_ACCESS_DENIED; r.M.Flash.Status.Blocked = 0x100; r.M.Flash.Status.LastFault = 0x28; r.M.Flash.RestUntil = 1e9;
         r.M.Devices.Devices[sys::kDevCameraDiag].State = sys::Health::Online; r.M.Devices.Lenses[1] = sys::Health::Fault; r.M.Devices.Lenses[2] = sys::Health::Disabled;
         r.M.Devices.Devices[sys::kDevSensors].State = sys::Health::Fault; r.M.Devices.Devices[sys::kDevSensors].Problem = 10;
-        r.M.Platform.AutoGuard = 1; r.M.Platform.UptimeSeconds = 60; r.M.GuardFailed = true; r.M.Copied = -1; r.M.Platform.TestSigning = false; r.M.Platform.DwmMb = 333;
+        r.M.Platform.AutoGuard = 1; r.M.Platform.UptimeSeconds = 60; r.M.Guard = {sys::GuardActionResult::StartFailed, ERROR_GEN_FAILURE}; r.M.Copied = -1; r.M.Platform.TestSigning = false; r.M.Platform.DwmMb = 333;
         r.M.Legacy = 7; r.M.Studios = 7; r.M.RateError = -2; r.M.Display.Rates = {60}; r.M.AutoStartFailed = r.M.DwmFailed = r.M.RotationFailed = r.M.Elevated = r.M.InputFailed = true;
         all(L"trouble");
+        for (const auto& outcome : std::initializer_list<sys::GuardOutcome>{{sys::GuardActionResult::Ok, 0}, {sys::GuardActionResult::RegistryFailed, ERROR_ACCESS_DENIED}, {sys::GuardActionResult::OpenFailed, ERROR_FILE_NOT_FOUND}}) {
+            r.M.Guard = outcome;
+            r.M.Platform.AutoGuard = outcome.Result == sys::GuardActionResult::Ok ? 0 : 1;
+            r.M.Platform.SensorRpcState = outcome.Result == sys::GuardActionResult::Ok ? static_cast<DWORD>(EpiRpcListening) : static_cast<DWORD>(EpiRpcAutoBlocked);
+            all(L"guard", kDiagnostics, kDiagnostics);
+        }
         CHECK(HealthOf(r.M, sys::kDevPort) == sys::Health::Fault && HealthOf(r.M, sys::kDevFlash) == sys::Health::Fault && HealthOf(r.M, sys::kDevGpu) == sys::Health::Online);
         return;
         }
@@ -498,7 +505,22 @@ static void Switches(int part)
         CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));                 // only for administrators
         r.M.Elevated = true;
         CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));            // backwards: the DWM button above moves the page
-        r.M.Platform.UptimeSeconds = 30;                                    // the driver still works on it
+        r.M.Platform.UptimeSeconds = 30;                                    // fallback heuristic: driver still works on it
+        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Platform.SensorRpcState = EpiRpcAutoBlocked;                    // live state overrides 3-minute uptime lockout
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Elevated = false;
+        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Elevated = true;
+        r.M.Platform.AutoGuard = 0;
+        r.M.Platform.SensorRpcState = EpiRpcStopped;                        // stopped even with AutoGuard == 0: enabled immediately
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Platform.AutoGuard = 1;
+        r.M.Platform.SensorRpcState = EpiRpcListening;                      // running startup guard: disabled until kGuardSeconds
+        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Platform.UptimeSeconds = kGuardSeconds;
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Platform.AutoGuard = 0;                                         // healthy listening: button hidden
         CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
         CHECK(Restarts(kDiagnostics));
     } else if (part == 4) {
