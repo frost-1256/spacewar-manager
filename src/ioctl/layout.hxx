@@ -14,6 +14,7 @@
 #include "epiglyph_ioctl.h"
 #include "epihaptics_ioctl.h"
 #include "epiflash_ioctl.h"
+#include "ft3680_ioctl.h"
 
 #define EPI_LAYOUT(type, size) static_assert(sizeof(type) == (size), #type)
 #define EPI_FIELD(type, field, offset) static_assert(offsetof(type, field) == (offset), #type "." #field)
@@ -90,6 +91,22 @@ EPI_IOCTL(IOCTL_EPIFLASH_STATUS, 0x8E656004);
 EPI_IOCTL(IOCTL_EPIFLASH_OFF, 0x8E65A008);
 EPI_IOCTL(IOCTL_EPIFLASH_TORCH, 0x8E65A00C);
 EPI_IOCTL(IOCTL_EPIFLASH_FLASH, 0x8E65A010);
+
+// FT3680Touch, interface version 1 (driver 24.0.0.5 and later)
+static_assert(FT3680_IOCTL_VERSION == 1, "FT3680");
+EPI_LAYOUT(FT3680_STATUS, 28);
+EPI_FIELD(FT3680_STATUS, Flags, 4);
+EPI_FIELD(FT3680_STATUS, DoubleTapToWake, 8);
+EPI_FIELD(FT3680_STATUS, ProximityPocketGuard, 12);
+EPI_FIELD(FT3680_STATUS, WakeCount, 16);
+EPI_FIELD(FT3680_STATUS, PocketBlockedCount, 20);
+EPI_FIELD(FT3680_STATUS, LastGestureId, 24);
+EPI_LAYOUT(FT3680_CONFIG, 8);
+EPI_FIELD(FT3680_CONFIG, ProximityPocketGuard, 4);
+EPI_LAYOUT(FT3680_PROXIMITY, 4);
+EPI_IOCTL(IOCTL_FT3680_STATUS, 0x8E666000);
+EPI_IOCTL(IOCTL_FT3680_SET_CONFIG, 0x8E66A004);
+EPI_IOCTL(IOCTL_FT3680_SET_PROXIMITY, 0x8E66A008);
 
 #undef EPI_LAYOUT
 #undef EPI_FIELD

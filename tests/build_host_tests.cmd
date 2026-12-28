@@ -12,7 +12,7 @@ set "VER=10.0.28000.0"
 set "INCLUDE=%INCLUDE%;%KIT%\Include\%VER%\ucrt;%KIT%\Include\%VER%\um;%KIT%\Include\%VER%\shared;%KIT%\Include\%VER%\winrt"
 set "LIB=%LIB%;%KIT%\Lib\%VER%\ucrt\x64;%KIT%\Lib\%VER%\um\x64"
 for %%D in ("%~dp0..") do set "ROOT=%%~fD"
-set "SYSTEM=user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib d2d1.lib dwrite.lib dwmapi.lib cfgmgr32.lib setupapi.lib hid.lib windowscodecs.lib"
+set "SYSTEM=user32.lib gdi32.lib advapi32.lib shell32.lib ole32.lib uuid.lib d2d1.lib dwrite.lib dwmapi.lib cfgmgr32.lib setupapi.lib hid.lib sensorsapi.lib windowscodecs.lib"
 set "TESTS=%~1"
 if not defined TESTS set "TESTS=logic_test ui_test"
 for %%T in (%TESTS%) do call :run %%T || exit /b 1

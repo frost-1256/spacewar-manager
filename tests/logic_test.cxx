@@ -16,12 +16,13 @@ static void SettingsFile()
     a.Port.LimitOn = true; a.Port.Limit = 85; a.Port.Usb = port::Role::Host; a.Port.Bypass = a.Port.Reverse = true; a.Port.CurrentOn = true; a.Port.CurrentMa = 2500;
     a.Glyph.On = false; a.Glyph.ActiveMode = led::Mode::Music; a.Glyph.Music.BatteryWhenSilent = false; a.Glyph.Raw.Level[3] = 1234; a.Glyph.Seq.Steps.resize(3); a.Glyph.Seq.Steps[2][7] = 4095;
     a.Haptics.Music.On = true; a.Haptics.Touch.Strength = 33; a.Flash.Ma = 200; a.App.Language = 2; a.App.Tray = false; a.Graph.Hours = 6;
+    a.Touch.DoubleTapToWake = true; a.Touch.ProximityPocketGuard = false;
     const std::string text = SaveJson(a);
     CHECK(text.find("ypass") == std::string::npos && text.find("everse\": true") == std::string::npos);
     Settings b;
     CHECK(LoadJson(text, &b));
     a.Port.Bypass = a.Port.Reverse = false;
-    CHECK(SaveJson(b) == text && b.Port == a.Port && !b.Glyph.On && b.Glyph.Seq.Steps.size() == 3 && b.Glyph.Seq.Steps[2][7] == 4095 && b.App.Language == 2);
+    CHECK(SaveJson(b) == text && b.Port == a.Port && !b.Glyph.On && b.Glyph.Seq.Steps.size() == 3 && b.Glyph.Seq.Steps[2][7] == 4095 && b.App.Language == 2 && b.Touch.DoubleTapToWake && !b.Touch.ProximityPocketGuard);
     // Out of range, wrong types, other programs, damage
     CHECK(LoadJson(R"({"format":"SpacewarManager","flash":{"torchMa":9999},"power":{"charge":{"limit":3,"current":99999}},"app":{"language":7,"tray":"x"},"graph":{"hours":5}})", &b));
     CHECK(b.Flash.Ma == 300 && b.Port.Limit == 50 && b.Port.CurrentMa == 6500 && b.App.Language == 2 && b.Graph.Hours == 6);
@@ -588,12 +589,82 @@ static void DriverInterlock()
     }
 }
 
+struct FakeTouch final : ITouchDevice {
+    bool Exists = false;
+    DWORD StatusError = ERROR_SUCCESS;
+    FT3680_STATUS St = {};
+    int Configs = 0, Proxes = 0;
+    bool LastDt2w = false, LastGuard = true, LastNear = false;
+    bool Open() override { return Exists; }
+    void Close() override {}
+    DWORD ReadStatus(FT3680_STATUS* status) override { if (StatusError == ERROR_SUCCESS) *status = St; return StatusError; }
+    DWORD SetConfig(bool dt2w, bool pocketGuard) override { ++Configs; LastDt2w = dt2w; LastGuard = pocketGuard; return ERROR_SUCCESS; }
+    DWORD SetProximity(bool nearObj) override { ++Proxes; LastNear = nearObj; return ERROR_SUCCESS; }
+};
+
+static void TouchWake()
+{
+    Settings defaults;
+    CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
+    CHECK(std::wstring(kVersion) == L"1.0.0.5");
+
+    // Truth table for event-driven proximity subscription (zero idle power).
+    CHECK(!NeedProximitySubscription(false, false, false));
+    CHECK(!NeedProximitySubscription(false, false, true));
+    CHECK(!NeedProximitySubscription(false, true, false));
+    CHECK(!NeedProximitySubscription(false, true, true));
+    CHECK(!NeedProximitySubscription(true, false, false));
+    CHECK(!NeedProximitySubscription(true, false, true));
+    CHECK(!NeedProximitySubscription(true, true, false));
+    CHECK(NeedProximitySubscription(true, true, true));
+
+    FakeTouch dev;
+    TouchController c(dev);
+    c.Step(true);
+    CHECK(!c.State().Connected && !c.State().OldDriver);
+
+    // Old driver (wrong length / version).
+    dev.Exists = true;
+    dev.StatusError = ERROR_BAD_LENGTH;
+    c.Retry();
+    c.Step(true);
+    CHECK(!c.State().Connected && c.State().OldDriver);
+
+    dev.StatusError = ERROR_SUCCESS;
+    dev.St.Version = 99;
+    c.Retry();
+    c.Step(true);
+    CHECK(!c.State().Connected && c.State().OldDriver);
+
+    // Compatible FT3680Touch 24.0.0.5+
+    dev.St.Version = FT3680_IOCTL_VERSION;
+    dev.St.Flags = FT3680_FLAG_READY | FT3680_FLAG_SPB_HARDWARE;
+    dev.St.WakeCount = 3;
+    dev.St.PocketBlockedCount = 2;
+    c.Retry();
+    c.Step(true);
+    CHECK(c.State().Connected && !c.State().OldDriver);
+    CHECK(c.State().Status.WakeCount == 3 && c.State().Status.PocketBlockedCount == 2);
+    CHECK(dev.Configs == 1 && !dev.LastDt2w && dev.LastGuard);
+
+    c.SyncConfig(true, true);
+    c.SetProximity(true);
+    c.Step(false);
+    CHECK(dev.Configs == 2 && dev.LastDt2w && dev.LastGuard);
+    CHECK(dev.Proxes == 1 && dev.LastNear);
+
+    dev.St.WakeCount = 4;
+    c.Step(true);
+    CHECK(c.State().Status.WakeCount == 4);
+}
+
 int main()
 {
     DriverInterlock();
     Interlocks();
     Diagnosis();
     SettingsFile();
+    TouchWake();
     GlyphPlaces();
     GlyphControl();
     Sleeping();

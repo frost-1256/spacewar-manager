@@ -18,6 +18,7 @@
 #include "../system/platform.hxx"
 #include "../system/shell.hxx"
 #include "settings.hxx"
+#include "touch_wake.hxx"
 #include <ctime>
 #include <optional>
 
@@ -40,6 +41,7 @@ struct Model {
     motor::Snapshot Haptics;
     motor::AudioFeatures Drums;
     flash::Snapshot Flash;
+    TouchSnapshot Touch;
     bool TorchOn = false;                       // what the switch shows: the wish, until the driver has answered
     bool HapticsRefused = false;                // the driver is there, but only for administrators
     bool InputFailed = false;                   // Raw Input refused

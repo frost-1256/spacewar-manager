@@ -11,6 +11,7 @@
 #include "app/view.hxx"
 #include "app/workers.hxx"
 #include "app/files.hxx"
+#include "app/proximity_bridge.hxx"
 #include "haptics/raw_input.hxx"
 #include <dwmapi.h>
 #include <shobjidl.h>
@@ -83,10 +84,13 @@ public:
         glyph_.Device.Link.SetWindow(window_);
         haptics_.Device.Link.SetWindow(window_);
         flash_.Device.Link.SetWindow(window_);
+        touch_.Device.Link.SetWindow(window_);
         port_.Prepare(settings_.Port, settings_.App.Apply, history);
         settings_.Port.Bypass = settings_.Port.Reverse = false;
         glyph_.Prepare(settings_.Glyph, !known);
+        touch_.Prepare(settings_.Touch.DoubleTapToWake, settings_.Touch.ProximityPocketGuard);
         system_.Prepare(window_, autostart_);
+        powerNotify_ = RegisterPowerSettingNotification(window_, &kGuidConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
         Apply();
         // Many news at once are one message.
         const std::function<void()> news = [this] { if (!posted_.exchange(true)) PostMessageW(window_, WM_NEWS, 0, 0); };
@@ -94,6 +98,7 @@ public:
         glyph_.Start(news);
         haptics_.Start(news);
         flash_.Start(news);
+        touch_.Start(news);
         system_.Start(news);
         AddTrayIcon();
         firstShow_ = width >= workWidth || height >= workHeight ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
@@ -211,6 +216,16 @@ private:
         case WM_FILE: Dialog(static_cast<FileDialog>(wParam)); return 0;
         case WM_COMMAND: Command(LOWORD(wParam)); return 0;
         case WM_DEVICECHANGE: Devices(wParam, reinterpret_cast<const DEV_BROADCAST_HDR*>(lParam)); return TRUE;
+        case WM_POWERBROADCAST:
+            if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
+                const auto* pbs = reinterpret_cast<const POWERBROADCAST_SETTING*>(lParam);
+                if (IsEqualGUID(pbs->PowerSetting, kGuidConsoleDisplayState) && pbs->DataLength >= sizeof(DWORD)) {
+                    const DWORD state = *reinterpret_cast<const DWORD*>(pbs->Data);
+                    displayOff_ = (state == 0);
+                    UpdateProximityBridge();
+                }
+            }
+            return TRUE;
         case WM_ENDSESSION: if (wParam) Shutdown(); return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
         default: break;
@@ -224,12 +239,13 @@ private:
             glyph_.Retry();
             haptics_.Retry();
             flash_.Retry();
+            touch_.Retry();
             if (visible_) system_.Scan();
             return;
         }
         if ((what != DBT_DEVICEQUERYREMOVE && what != DBT_DEVICEREMOVEPENDING && what != DBT_DEVICEREMOVECOMPLETE) || !header || header->dbch_devicetype != DBT_DEVTYP_HANDLE) return;
         const HANDLE handle = reinterpret_cast<const DEV_BROADCAST_HANDLE*>(header)->dbch_handle;
-        for (ui::DeviceLink* link : {&port_.Device.Link, &glyph_.Device.Link, &haptics_.Device.Link, &flash_.Device.Link}) link->OnRemove(handle);
+        for (ui::DeviceLink* link : {&port_.Device.Link, &glyph_.Device.Link, &haptics_.Device.Link, &flash_.Device.Link, &touch_.Device.Link}) link->OnRemove(handle);
     }
 
     // --- Drawing --------------------------------------------------------------------------
@@ -288,7 +304,7 @@ private:
             model_.AutoStartFailed = status != ERROR_SUCCESS;
         }
         if (r.DropLegacy) { model_.AutoStartFailed = autostart_.RemoveLegacy() != ERROR_SUCCESS; system_.Scan(); }
-        if (r.Rescan) { port_.Retry(); glyph_.Retry(); haptics_.Retry(); flash_.Retry(); system_.Scan(); }
+        if (r.Rescan) { port_.Retry(); glyph_.Retry(); haptics_.Retry(); flash_.Retry(); touch_.Retry(); system_.Scan(); }
         if (r.Diagnose) { port_.Retry(); glyph_.Retry(); haptics_.Retry(); flash_.Retry(); Diagnose(false); }
         if (r.ClearGuard) Diagnose(true);
         if (!r.Copy.empty()) model_.Copied = CopyText(r.Copy) ? 1 : -1;
@@ -376,6 +392,7 @@ private:
         glyph_.SetWatch(watch(kGlyph));
         haptics_.SetWatch(watch(kHaptics));
         flash_.SetWatch(watch(kCamera));
+        touch_.SetWatch(watch(kSystem));
         UpdateAudio();
     }
 
@@ -385,9 +402,16 @@ private:
     {
         glyph_.Send(&settings_.Glyph);
         haptics_.Send(settings_.Haptics);
+        touch_.SendConfig(settings_.Touch.DoubleTapToWake, settings_.Touch.ProximityPocketGuard);
         audio_.Configure(settings_.Haptics);
         ListenToInput();
         UpdateAudio();
+        UpdateProximityBridge();
+    }
+    void UpdateProximityBridge()
+    {
+        const bool wanted = NeedProximitySubscription(displayOff_, settings_.Touch.DoubleTapToWake, settings_.Touch.ProximityPocketGuard);
+        proximity_.SetActive(wanted);
     }
     // One capture for both, and none if nobody needs it.
     void UpdateAudio()
@@ -451,6 +475,7 @@ private:
         else model_.AudioText = L(L"Not listening", L"音声は取得していません");
         model_.Flash = flash_.Read();
         if (model_.Flash.Handled == flashSent_) model_.TorchOn = model_.Flash.Lit();
+        model_.Touch = touch_.Read();
         const SystemWorker::Result r = system_.Read();
         model_.Devices = r.Devices;
         model_.Display = r.Display;
@@ -637,8 +662,11 @@ private:
         NOTIFYICONDATAW icon = Icon();
         if (inTray_) (void)Shell_NotifyIconW(NIM_DELETE, &icon);
         inTray_ = false;
+        proximity_.Stop();
+        if (powerNotify_) { UnregisterPowerSettingNotification(powerNotify_); powerNotify_ = nullptr; }
         audio_.Want(false, false);
         system_.Stop();
+        touch_.Stop();
         flash_.Stop();                          // the light goes off
         haptics_.Stop();
         glyph_.Stop();
@@ -653,7 +681,8 @@ private:
     UINT32 pointer_ = 0;
     LRESULT drawn_ = 0;
     bool software_ = false, pressed_ = false, finished_ = false, visible_ = false, ticking_ = false, diagnosing_ = false;
-    bool inTray_ = false, trayVersion4_ = false, menuOpen_ = false;
+    bool inTray_ = false, trayVersion4_ = false, menuOpen_ = false, displayOff_ = false;
+    HPOWERNOTIFY powerNotify_ = nullptr;
     int firstShow_ = 0;                         // how to show the window for the first time, 0: done
     std::atomic<bool> posted_{false};
     std::wstring folder_, tip_;
@@ -677,6 +706,8 @@ private:
     boost::Guard boost_;                        // Battery Share and the light never at once
     PortWorker port_{boost_};
     FlashWorker flash_{boost_};
+    TouchWakeWorker touch_;
+    ProximityBridge proximity_{[this](bool nearObj) { touch_.SetProximity(nearObj); }};
     SystemWorker system_;
 };
 

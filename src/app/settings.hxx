@@ -10,7 +10,7 @@
 namespace epi {
 namespace app {
 
-inline constexpr wchar_t kVersion[] = L"1.0.0.4";
+inline constexpr wchar_t kVersion[] = L"1.0.0.5";
 enum Tab { kDashboard, kPower, kGlyph, kHaptics, kCamera, kDiagnostics, kSystem, kTabs };
 
 struct Settings {
@@ -18,6 +18,7 @@ struct Settings {
     led::Settings Glyph;
     motor::Settings Haptics;
     struct { int Ma = 100; } Flash;             // the light itself is never saved
+    struct { bool DoubleTapToWake = false, ProximityPocketGuard = true; } Touch;
     struct { bool Apply = true, Tray = true, Notify = true; int Language = 0; } App;    // Language: 0 system, 1 English, 2 Japanese
     struct { int Hours = 24, Minutes = 5, Metric = 0; } Graph;
 };
@@ -30,6 +31,7 @@ void Fields(V& v, S& s)
     v.Group("glyph", [&](auto& g) { led::Fields(g, s.Glyph, led::Part::All); });
     v.Group("haptics", [&](auto& g) { motor::Fields(g, s.Haptics); });
     v.Group("flash", [&](auto& g) { g.Int("torchMa", s.Flash.Ma, flash::kTorchMin, flash::kTorchMax); });
+    v.Group("touch", [&](auto& g) { g.Flag("doubleTapToWake", s.Touch.DoubleTapToWake); g.Flag("proximityPocketGuard", s.Touch.ProximityPocketGuard); });
     v.Group("graph", [&](auto& g) { g.Int("hours", s.Graph.Hours, 1, 24); g.Int("minutes", s.Graph.Minutes, 5, 30); g.Int("metric", s.Graph.Metric, 0, 3); });
 }
 

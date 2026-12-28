@@ -34,7 +34,7 @@ echo [1/3] compile
 echo [2/3] link
 "%BIN%\link.exe" /NOLOGO /WX /MACHINE:ARM64 /SUBSYSTEM:WINDOWS,10.00 /MANIFEST:NO /INCREMENTAL:NO /DYNAMICBASE /NXCOMPAT /RELEASE /DEBUG /OPT:REF /OPT:ICF ^
  /PDB:"%OBJ%\SpacewarManager.pdb" /OUT:"%EXE%" "%OBJ%\manager.obj" "%OBJ%\manager.res" /LIBPATH:"%VC%\lib\arm64" /LIBPATH:"%KIT%\Lib\%VER%\ucrt\arm64" /LIBPATH:"%KIT%\Lib\%VER%\um\arm64" ^
- kernel32.lib user32.lib advapi32.lib gdi32.lib shell32.lib ole32.lib uuid.lib d2d1.lib dwrite.lib dwmapi.lib cfgmgr32.lib setupapi.lib hid.lib || exit /b 1
+ kernel32.lib user32.lib advapi32.lib gdi32.lib shell32.lib ole32.lib uuid.lib d2d1.lib dwrite.lib dwmapi.lib cfgmgr32.lib setupapi.lib hid.lib sensorsapi.lib || exit /b 1
 
 echo [3/3] sign
 "%KIT%\bin\%VER%\x64\signtool.exe" sign /fd SHA256 /s My /sha1 %CERT% "%EXE%" || exit /b 1

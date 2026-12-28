@@ -14,6 +14,7 @@ public:
         Display(u);
         Program(u);
         Sensors(u);
+        TouchWake(u);
         Maintenance(u);
         About(u);
     }
@@ -62,6 +63,21 @@ private:
         if (!u.M.Elevated) {
             g.EndLines();
             if (g.Button(Gui::Id("displaysettings"), g.Row(44), u.L(L"Change in Display settings", L"「ディスプレイ」設定で変更"))) u.Out.OpenDisplay = true;
+        }
+    }
+
+    static void TouchWake(Ui& u)
+    {
+        Gui& g = u.G;
+        g.Section(u.L(L"Touch wake", L"タッチ復帰"), 1);
+        (void)u.Check("dt2w", u.L(L"Double-tap to wake", L"ダブルタップで画面を起こす"), &u.S.Touch.DoubleTapToWake);
+        (void)u.Check("pocketguard", u.L(L"Prevent pocket mistouches (proximity)", L"近接センサーでポケット誤動作を防止"), &u.S.Touch.ProximityPocketGuard, u.S.Touch.DoubleTapToWake);
+        if (u.M.Touch.Connected) {
+            const FT3680_STATUS& st = u.M.Touch.Status;
+            u.Line(u.L(L"Status", L"状態"), Ui::Print(u.L(L"Wakes: %lu  Blocked: %lu", L"復帰: %lu  防止: %lu"), st.WakeCount, st.PocketBlockedCount));
+            g.EndLines();
+        } else {
+            g.Note(u.L(L"Requires FT3680Touch 24.0.0.5", L"FT3680Touch 24.0.0.5 が必要"), color::Secondary);
         }
     }
 

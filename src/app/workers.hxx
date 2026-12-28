@@ -463,6 +463,87 @@ private:
 };
 
 // ---------------------------------------------------------------------------------------
+class TouchWakeWorker final : public Worker {
+public:
+    TouchDevice Device;
+    ~TouchWakeWorker() override { Join(); }
+
+    void Prepare(bool dt2w, bool pocketGuard)
+    {
+        dt2w_ = dt2w;
+        pocketGuard_ = pocketGuard;
+        configDirty_ = true;
+    }
+    void SendConfig(bool dt2w, bool pocketGuard)
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        dt2w_ = dt2w;
+        pocketGuard_ = pocketGuard;
+        configDirty_ = true;
+        Poke();
+    }
+    void SetProximity(bool nearObj)
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        pocketNear_ = nearObj;
+        proxDirty_ = true;
+        Poke();
+    }
+    TouchSnapshot Read()
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return snapshot_;
+    }
+
+private:
+    void Run() override
+    {
+        TouchController controller(Device);
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!quit_) {
+            const bool retry = TakeRetry();
+            const bool cfgDirty = configDirty_;
+            const bool dt2w = dt2w_, guard = pocketGuard_;
+            const bool proxDirty = proxDirty_;
+            const bool nearObj = pocketNear_;
+            const Watch watch = watch_;
+            configDirty_ = false;
+            proxDirty_ = false;
+            lock.unlock();
+
+            if (retry) controller.Retry();
+            if (cfgDirty) controller.SyncConfig(dt2w, guard);
+            if (proxDirty) controller.SetProximity(nearObj);
+            controller.Step(watch == Watch::Page);
+            const TouchSnapshot now = controller.State();
+
+            lock.lock();
+            const bool news = now.Connected != snapshot_.Connected ||
+                              now.OldDriver != snapshot_.OldDriver ||
+                              now.Status.WakeCount != snapshot_.Status.WakeCount ||
+                              now.Status.PocketBlockedCount != snapshot_.Status.PocketBlockedCount ||
+                              now.Status.Flags != snapshot_.Status.Flags;
+            snapshot_ = now;
+            if (news) {
+                lock.unlock();
+                news_();
+                lock.lock();
+            }
+            if (!quit_ && !configDirty_ && !proxDirty_ && !retry_) {
+                const double wait = watch == Watch::Page ? (now.Connected ? 2.0 : 5.0) : kForever;
+                Rest(lock, wait);
+            }
+        }
+        lock.unlock();
+        controller.Close();
+    }
+
+    TouchSnapshot snapshot_;
+    bool dt2w_ = false, pocketGuard_ = true, pocketNear_ = false;
+    bool configDirty_ = true, proxDirty_ = false;
+};
+
+// ---------------------------------------------------------------------------------------
 // Devices, display and rotation. Only on request.
 class SystemWorker final : public Worker {
 public:
