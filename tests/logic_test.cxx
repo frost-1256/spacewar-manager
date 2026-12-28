@@ -109,9 +109,11 @@ static void Sleeping()
     CHECK(GlyphWait(g, n, true, Watch::Hidden) == kForever && GlyphWait(g, n, false, Watch::Hidden) > 0);
     for (const led::Mode m : {led::Mode::Manual, led::Mode::Raw, led::Mode::Sequence}) { g.ActiveMode = m; CHECK(GlyphWait(g, n, true, Watch::Hidden) == kForever); }
     n.Playing = true;
-    CHECK(GlyphWait(g, n, true, Watch::Hidden) < 0.02);
+    CHECK(GlyphWait(g, n, true, Watch::Hidden) > 0.03 && GlyphWait(g, n, true, Watch::Hidden) < 0.04);
+    g.ActiveMode = led::Mode::Effect;
+    CHECK(GlyphWait(g, n, true, Watch::Hidden) > 0.03 && GlyphWait(g, n, true, Watch::Hidden) < 0.04);
     g.ActiveMode = led::Mode::Music;
-    CHECK(GlyphWait(g, n, true, Watch::Hidden) < 0.02);
+    CHECK(GlyphWait(g, n, true, Watch::Hidden) == 1.0 / 40);
     g.On = false;
     CHECK(GlyphWait(g, n, true, Watch::Hidden) == kForever);
     g.On = true;
@@ -119,7 +121,10 @@ static void Sleeping()
     n.Power = {60, false};
     CHECK(GlyphWait(g, n, true, Watch::Hidden) == 30);
     n.Power = {60, true};
-    CHECK(GlyphWait(g, n, true, Watch::Hidden) < 0.02);
+    CHECK(GlyphWait(g, n, true, Watch::Hidden) > 0.03 && GlyphWait(g, n, true, Watch::Hidden) < 0.04);
+    double next = 10.0;
+    CHECK(GlyphRest(1.0 / 30, 10.0, 10.05, &next) == kGlyphMinRest && next > 10.05);
+    CHECK(GlyphRest(1.0 / 30, 10.0, 10.01, &next) > 0.02);
 
     port::Snapshot p;
     CHECK(PortWait(p, false, Watch::Hidden) == 60);

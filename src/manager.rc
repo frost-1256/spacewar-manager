@@ -5,8 +5,8 @@
 1 24 "manager.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,3
-PRODUCTVERSION 1,0,0,3
+FILEVERSION 1,0,0,4
+PRODUCTVERSION 1,0,0,4
 FILEOS 0x40004L
 FILETYPE 0x1L
 BEGIN
@@ -16,11 +16,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "spacewar-woa"
             VALUE "FileDescription", "Spacewar Manager"
-            VALUE "FileVersion", "1.0.0.3"
+            VALUE "FileVersion", "1.0.0.4"
             VALUE "LegalCopyright", "MIT license"
             VALUE "OriginalFilename", "SpacewarManager.exe"
             VALUE "ProductName", "Spacewar Manager"
-            VALUE "ProductVersion", "1.0.0.3"
+            VALUE "ProductVersion", "1.0.0.4"
         END
     END
     BLOCK "VarFileInfo"

@@ -52,18 +52,30 @@ inline bool GlyphAnimated(const led::Settings& s, const led::Snapshot& n)
     default: return false;
     }
 }
+inline constexpr double kGlyphMinRest = 0.010;  // always yield >= 10 ms between bit-banged I2C ticks
 inline double GlyphWait(const led::Settings& s, const led::Snapshot& n, bool settled, Watch watch)
 {
     const bool passive = !s.On || s.ActiveMode == led::Mode::Passthrough;
     if (!n.Connected) {
-        if (watch == Watch::Page && GlyphAnimated(s, n)) return 1.0 / 60;       // the preview
+        if (watch == Watch::Page && GlyphAnimated(s, n)) return 1.0 / 30;       // the preview
         return watch != Watch::Hidden ? 1 : passive ? kForever : 60;
     }
-    if (GlyphAnimated(s, n)) return 1.0 / 60;
+    if (GlyphAnimated(s, n)) return s.ActiveMode == led::Mode::Music ? 1.0 / 40 : 1.0 / 30;
     if (!settled) return 0.25;
     if (watch == Watch::Page) return s.On && s.ActiveMode == led::Mode::Passthrough ? 1.0 / 30 : 0.25;
     if (watch == Watch::Visible) return 1;
     return s.On && s.ActiveMode == led::Mode::Battery ? 30 : kForever;
+}
+inline double GlyphRest(double wait, double next, double now, double* nextOut)
+{
+    double target = next + wait;
+    double left = target - now;
+    if (left < kGlyphMinRest) {
+        left = kGlyphMinRest;
+        target = now + left;
+    }
+    if (nextOut) *nextOut = target;
+    return left;
 }
 inline double HapticsWait(const motor::Settings& s, const motor::Snapshot& n, Watch watch)
 {
@@ -253,7 +265,8 @@ private:
     }
     void Run() override
     {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        // Keep normal priority: EpiGlyph bit-bangs I2C with KeStallExecutionProcessor, so
+        // AboveNormal can starve DWM/GPU/camera threads during continuous patterns.
         HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         led::Controller controller(Device);
         double last = Now(), next = last, powerAt = -1e9, diagnoseAt = -1e9;
@@ -303,17 +316,13 @@ private:
             }
             if (quit_) break;
             if (wait < 0 || wait > 0.05) { Rest(lock, wait); next = Now(); continue; }
-            // The timer of the C++ library is too coarse for 60 frames a second.
+            // High-resolution timer with a mandatory cooldown so bit-banged I2C overruns never spin.
             poked_ = false;
             lock.unlock();
-            next += wait;
-            const double left = next - Now();
-            if (left <= 0) next = Now();
-            else {
-                LARGE_INTEGER due;
-                due.QuadPart = -std::max<LONGLONG>(1, static_cast<LONGLONG>(left * 1e7));
-                if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) || WaitForSingleObject(timer, 1000) != WAIT_OBJECT_0) Sleep(15);
-            }
+            const double left = GlyphRest(wait, next, Now(), &next);
+            LARGE_INTEGER due;
+            due.QuadPart = -std::max<LONGLONG>(1, static_cast<LONGLONG>(left * 1e7));
+            if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) || WaitForSingleObject(timer, 1000) != WAIT_OBJECT_0) Sleep(15);
             lock.lock();
         }
         local = settings_;
