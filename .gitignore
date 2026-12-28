@@ -1,0 +1,14 @@
+# Build outputs (keep the reports only)
+build/*
+!build/REPORT*.md
+*.exe
+*.dll
+*.sys
+*.cat
+*.pdb
+*.obj
+*.lib
+*.exp
+*.ilk
+*.asm
+__pycache__/
