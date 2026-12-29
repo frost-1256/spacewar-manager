@@ -463,13 +463,36 @@ static void Diagnosis()
     m = good;
     m.Port = {};
     CHECK(check(m, Check::SocHeat).Is == Grade::Skipped && check(m, Check::BatteryHeat).Is == Grade::Skipped);
-    // As in spacewar-doctor.ps1
+    // As in spacewar-doctor.ps1 (with qci2c absent accepted as OK when replaced by OSS QUP)
     m = good;
     m.Platform.TestSigning = false; m.Platform.SleepStudyDisabled = 0; m.Platform.HibernateEnabled = 1; m.Platform.SlateMode = 1; m.Platform.Qci2cStart = 3;
     CHECK(check(m, Check::TestSigning).Is == Grade::Error && check(m, Check::SleepStudy).Is == Grade::Error && check(m, Check::Hibernate).Is == Grade::Warn && check(m, Check::SlateMode).Is == Grade::Warn && check(m, Check::Qci2c).Is == Grade::Error);
     CHECK(run(m).Worst() == Grade::Error && run(m).Error() == 3 && run(m).Warn() == 2);
     m.Platform.SleepStudyDisabled.reset(); m.Platform.HibernateEnabled.reset(); m.Platform.SlateMode.reset(); m.Platform.Qci2cStart.reset(); m.Platform.TestSigning.reset();
-    CHECK(check(m, Check::SleepStudy).Is == Grade::Error && check(m, Check::Hibernate).Is == Grade::Warn && check(m, Check::SlateMode).Is == Grade::Warn && check(m, Check::Qci2c).Is == Grade::Warn && check(m, Check::TestSigning).Is == Grade::Warn);
+    CHECK(check(m, Check::SleepStudy).Is == Grade::Error && check(m, Check::Hibernate).Is == Grade::Warn && check(m, Check::SlateMode).Is == Grade::Warn && check(m, Check::Qci2c).Is == Grade::Ok && check(m, Check::TestSigning).Is == Grade::Warn);
+
+    // Check::Qci2c all 3 states (absent -> Ok, Start=4 -> Ok, Start!=4 -> Error) in EN & JA
+    {
+        const auto qci2c = [](const Model& model, bool ja) { return Doctor(model, ja).Run().Checks[static_cast<size_t>(Check::Qci2c)]; };
+        m = good;
+        m.Platform.Qci2cStart.reset();
+        CHECK(qci2c(m, false).Is == Grade::Ok && qci2c(m, false).Note == L"absent (OSS QUP)");
+        CHECK(qci2c(m, true).Is == Grade::Ok && qci2c(m, true).Note == L"未導入 / 削除済み（OSS QUP）");
+        CHECK(Doctor(m, false).Run().Worst() == Grade::Ok && Doctor(m, false).Run().Ok() == Doctor(m, false).Run().Total());
+        CHECK(ReportText(m, false).find(L"- [OK] qci2c start type: absent (OSS QUP)\r\n") != std::wstring::npos);
+        CHECK(ReportText(m, true).find(L"- [OK] qci2c の起動設定: 未導入 / 削除済み（OSS QUP）\r\n") != std::wstring::npos);
+        m.Platform.Qci2cStart = 4;
+        CHECK(qci2c(m, false).Is == Grade::Ok && qci2c(m, false).Note == L"4");
+        CHECK(qci2c(m, true).Is == Grade::Ok && qci2c(m, true).Note == L"4");
+        for (const DWORD bad : {0ul, 1ul, 2ul, 3ul}) {
+            m.Platform.Qci2cStart = bad;
+            CHECK(qci2c(m, false).Is == Grade::Error && qci2c(m, false).Note.find(L"should be 4") != std::wstring::npos);
+            CHECK(qci2c(m, true).Is == Grade::Error && qci2c(m, true).Note.find(L"推奨 4") != std::wstring::npos);
+        }
+        m.Platform.Known = false;
+        m.Platform.Qci2cStart.reset();
+        CHECK(qci2c(m, false).Is == Grade::Unknown);
+    }
 
     CHECK(VersionNumber(L"1.0.0.6") < VersionNumber(L"1.0.0.7") && VersionNumber(L"1.0.0.7") < VersionNumber(L"1.0.0.10") && VersionNumber(L"") == 0 && VersionNumber(L"1.0") == 0 && VersionNumber(L"a.b.c.d") == 0);
 
@@ -490,6 +513,8 @@ static void Diagnosis()
     // The real questions to Windows, on this PC
     const sys::PlatformInfo here = sys::ReadPlatform(5);
     CHECK(here.Known && here.At == 5 && here.TestSigning.has_value() && here.DwmMb > 0 && here.UptimeSeconds > 0 && here.Windows.rfind(L"10.0.", 0) == 0);
+    CHECK(!sys::ReadNumber(L"SYSTEM\\CurrentControlSet\\Services\\SpacewarNoSuchService_Test", L"Start").has_value());
+    CHECK(sys::ReadNumber(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR").has_value());
     CHECK(sys::HasId(L"ACPI\\VEN_AKAT&DEV_0001&SUBSYS_IDP07325&REV_0118\0", sys::kIds[sys::kDevGpu]) && sys::HasId(L"WPSS\\VEN_QCOM&DEV_0A28&X\0", sys::kIds[sys::kDevWifi]) && !sys::HasId(L"ACPI\\QCOM0A1BX\0", sys::kIds[sys::kDevAdsp]));
     CHECK(sys::IsId(L"ACPI\\FTSX3680\\0", sys::kIds[sys::kDevTouch]));
 }
@@ -671,7 +696,7 @@ static void TouchWake()
 {
     Settings defaults;
     CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
-    CHECK(std::wstring(kVersion) == L"1.0.0.7");
+    CHECK(std::wstring(kVersion) == L"1.0.0.8");
 
     // Truth table for event-driven proximity subscription (zero idle power).
     CHECK(!NeedProximitySubscription(false, false, false));

@@ -370,6 +370,19 @@ static void States(int language, int half)
         }
         r.M.Elevated = true;
         CHECK(HealthOf(r.M, sys::kDevPort) == sys::Health::Fault && HealthOf(r.M, sys::kDevFlash) == sys::Health::Fault && HealthOf(r.M, sys::kDevGpu) == sys::Health::Online);
+        // Check::Qci2c UI rendering & grading across all 3 states (absent -> Ok, 4 -> Ok, 3/0 -> Error)
+        r.M = good;
+        for (const std::optional<DWORD> qci2c : {std::optional<DWORD>{}, std::optional<DWORD>{4}, std::optional<DWORD>{3}, std::optional<DWORD>{0}}) {
+            r.M.Platform.Qci2cStart = qci2c;
+            const Grade expected = (!qci2c || *qci2c == 4) ? Grade::Ok : Grade::Error;
+            CHECK(Doctor(r.M, language == 2).Run().Checks[static_cast<size_t>(Check::Qci2c)].Is == expected);
+            for (const float w : {340.0f, 420.0f, 960.0f}) {
+                r.V.Open(kDiagnostics);
+                r.Size(w, 4000, 0.25f);
+                r.Draw();
+                r.Look(L"qci2c");
+            }
+        }
         return;
         }
         r.M = good;

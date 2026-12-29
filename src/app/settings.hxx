@@ -10,7 +10,7 @@
 namespace epi {
 namespace app {
 
-inline constexpr wchar_t kVersion[] = L"1.0.0.7";
+inline constexpr wchar_t kVersion[] = L"1.0.0.8";
 enum Tab { kDashboard, kPower, kGlyph, kHaptics, kCamera, kDiagnostics, kSystem, kTabs };
 
 struct Settings {

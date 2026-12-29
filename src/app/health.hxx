@@ -308,11 +308,16 @@ private:
             else if (!p.AutoGuard) { h.Is = Grade::Skipped; h.Note = L(L"not set", L"未設定"); }
             else { h.Is = *p.AutoGuard == 0 ? Grade::Ok : Grade::Warn; h.Note = *p.AutoGuard == 0 ? std::wstring(L"0") : std::to_wstring(*p.AutoGuard) + (p.UptimeSeconds < kGuardSeconds ? L(L": normal in the first minutes", L": 起動直後は正常です") : L(L": automatic start is skipped", L": 自動起動スキップ中")); }
             break;
-        // The next four judge like spacewar-doctor.ps1.
+        // The next four judge like spacewar-doctor.ps1 (qci2c may also be absent when replaced by OSS QUP).
         case Check::SleepStudy: name(L"SleepStudyDisabled"); value(p.SleepStudyDisabled, 1, Grade::Error, Grade::Error, L(L"risk of a crash in sleep", L"スリープ中に落ちるおそれ")); break;
         case Check::Hibernate: name(L"HibernateEnabled"); value(p.HibernateEnabled, 0, Grade::Warn, Grade::Warn, L(L"risk of a crash with an empty battery", L"電池切れ時に落ちるおそれ")); break;
         case Check::SlateMode: name(L"ConvertibleSlateMode"); value(p.SlateMode, 0, Grade::Warn, Grade::Warn, L(L"rotation may not work", L"自動回転が働かないおそれ")); break;
-        case Check::Qci2c: name(L(L"qci2c start type", L"qci2c の起動設定")); value(p.Qci2cStart, 4, Grade::Error, Grade::Warn, L(L"risk of a crash", L"突然落ちるおそれ")); break;
+        case Check::Qci2c:
+            name(L(L"qci2c start type", L"qci2c の起動設定"));
+            if (!p.Known) h.Note = L(L"checking\u2026", L"確認中\u2026");
+            else if (!p.Qci2cStart) { h.Is = Grade::Ok; h.Note = L(L"absent (OSS QUP)", L"未導入 / 削除済み（OSS QUP）"); }
+            else value(p.Qci2cStart, 4, Grade::Error, Grade::Ok, L(L"risk of a crash", L"突然落ちるおそれ"));
+            break;
         case Check::SocHeat: name(L(L"SoC peak temperature", L"SoC の最高温度")); heat(SocPeak(m_), kSocGood, kSocWarn); break;
         default:
             name(L(L"Battery temperature", L"電池の温度"));
