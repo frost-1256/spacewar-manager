@@ -70,8 +70,12 @@ static void Fill(Model* m)
     m->Flash.Status.Version = 1; m->Flash.Status.Lights = 7;
 
     m->Scanned = true;
-    const wchar_t* versions[sys::kDevices] = {L"1.0.0.7", L"1.0.0.1", L"1.0.0.3", L"1.0.0.3", L"1.0.0.2", L"1.0.0.7", L"", L"1.0.0.4", L"1.0.0.1", L"1.1.0.1", L"20.19.41.1", L"10.0.22621.5", L"3.0.0.1234", L"1.0.1950.0", L"1.0.1950.0"};
-    const wchar_t* instances[sys::kDevices] = {L"ROOT\\SYSTEM\\0003", L"ACPI\\QCOM0A8E\\0", L"ROOT\\HIDCLASS\\0000", L"ROOT\\SYSTEM\\0002", L"ROOT\\SYSTEM\\0004", L"ROOT\\CAMERA\\0000", L"", L"ROOT\\SYSTEM\\0001", L"ROOT\\SENSOR\\0000", L"ROOT\\MEDIA\\0000", L"ACPI\\AKAT0001\\0", L"ACPI\\FTSX3680\\0", L"WPSS\\0", L"ACPI\\QCOM0A6B\\0", L"ACPI\\QCOM0A1B\\0"};
+    const wchar_t* versions[sys::kDevices] = {L"1.0.0.7", L"1.0.0.1", L"1.0.0.5", L"1.0.0.3", L"1.0.0.3", L"1.0.0.7", L"", L"1.0.0.4", L"1.0.0.1", L"1.1.0.2", L"20.19.41.1",
+                                              L"1.0.0.3", L"1.0.0.7", L"1.0.0.5", L"1.0.0.9", L"1.0.0.5", L"1.0.0.6",
+                                              L"10.0.22621.5", L"3.0.0.1234", L"1.0.1950.0", L"1.0.1950.0"};
+    const wchar_t* instances[sys::kDevices] = {L"ROOT\\SYSTEM\\0003", L"ACPI\\QCOM0A8E\\0", L"ROOT\\HIDCLASS\\0000", L"ROOT\\SYSTEM\\0002", L"ROOT\\SYSTEM\\0004", L"ROOT\\CAMERA\\0000", L"", L"ROOT\\SYSTEM\\0001", L"ROOT\\SENSOR\\0000", L"ROOT\\MEDIA\\0000", L"ACPI\\AKAT0001\\0",
+                                               L"ROOT\\BIOMETRIC\\0000", L"ROOT\\EPII2C\\0000", L"ACPI\\QCOM0A10\\2", L"ACPI\\QCOM0A10\\6", L"ACPI\\QCOM0A12\\0", L"ACPI\\QCOM0A10\\8",
+                                               L"ACPI\\FTSX3680\\0", L"WPSS\\0", L"ACPI\\QCOM0A6B\\0", L"ACPI\\QCOM0A1B\\0"};
     for (int i = 0; i < sys::kDevices; ++i) if (*versions[i]) { m->Devices.Devices[i].State = sys::Health::Online; m->Devices.Devices[i].Version = versions[i]; m->Devices.Devices[i].Instance = instances[i]; }
     for (sys::Health& h : m->Devices.Lenses) h = sys::Health::Online;
     m->Display = {L"\\\\.\\DISPLAY1", L"Epinephrine Adreno 642L", 1080, 2400, 120, 240, {60, 90, 120}};
@@ -81,6 +85,7 @@ static void Fill(Model* m)
     sys::PlatformInfo& w = m->Platform;
     w.Known = w.TestSigning.emplace(true);
     w.At = kTime; w.DwmMb = 182; w.AutoGuard = 0; w.SleepStudyDisabled = 1; w.HibernateEnabled = 0; w.SlateMode = 0; w.Qci2cStart = 4; w.UptimeSeconds = 7200; w.Windows = L"10.0.26100.4349";
+    w.WbioSrvcState = SERVICE_RUNNING; w.FodOverlayState = SERVICE_RUNNING; w.FpEngineAdapter = true; w.QcTreeFsListener = 0;
     m->AudioText = L"Speakers (Nothing Phone (1) Audio)";
     m->AutoStart = true;
 }
@@ -163,7 +168,7 @@ struct Rig {
         Event e;
         e.What = kind; e.X = x; e.Y = y; e.Touch = touch; e.Delta = delta; e.Code = code;
         const Requests r = V.Run(G, nullptr, e, Now += 0.016, kTime, W, H, &S, M);
-        Last.Changed |= r.Changed; Last.Port |= r.Port; Last.DropLegacy |= r.DropLegacy; Last.OpenCamera |= r.OpenCamera; Last.OpenDisplay |= r.OpenDisplay;
+        Last.Changed |= r.Changed; Last.Port |= r.Port; Last.DropLegacy |= r.DropLegacy; Last.OpenCamera |= r.OpenCamera; Last.OpenDisplay |= r.OpenDisplay; Last.OpenSignIn |= r.OpenSignIn;
         Last.RestartDwm |= r.RestartDwm; Last.Hide |= r.Hide; Last.Exit |= r.Exit; Last.Rescan |= r.Rescan;
         if (r.Hz) Last.Hz = r.Hz;
         if (r.Flash) Last.Flash = r.Flash;
@@ -383,6 +388,24 @@ static void States(int language, int half)
                 r.Look(L"qci2c");
             }
         }
+        // Fingerprint & OSS QUPv3 states on Diagnostics & System
+        for (int variant = 0; variant < 6; ++variant) {
+            r.M = good;
+            if (variant == 0) { r.M.Devices.Devices[sys::kDevFingerprint] = {}; r.M.Devices.Devices[sys::kDevQupI2cSpb] = {}; }
+            else if (variant == 1) r.M.Devices.Devices[sys::kDevFingerprint].Version = L"1.0.0.2";
+            else if (variant == 2) r.M.Platform.FpEngineAdapter = false;
+            else if (variant == 3) { r.M.Platform.WbioSrvcState = SERVICE_STOPPED; r.M.Platform.FodOverlayState.reset(); }
+            else if (variant == 4) r.M.Platform.QcTreeFsListener = 1;
+            else r.M.Platform.Known = false;
+            for (const int tab : {static_cast<int>(kDiagnostics), static_cast<int>(kSystem)}) {
+                for (const float w : {340.0f, 420.0f, 960.0f}) {
+                    r.V.Open(tab);
+                    r.Size(w, 4000, 0.25f);
+                    r.Draw();
+                    r.Look(L"fingerprint");
+                }
+            }
+        }
         return;
         }
         r.M = good;
@@ -528,7 +551,7 @@ static void Switches(int part)
         CHECK(jumped);
         r.Size(420, 4600);
         r.Draw();
-        CHECK(Find(r, [&] { return r.Last.Diagnose; }) && Find(r, [&] { return r.Last.Copy.find(L"EpiPort 1.0.0.7") != std::wstring::npos; }) && !Find(r, [&] { return r.Last.ClearGuard; }));
+        CHECK(Find(r, [&] { return r.Last.Diagnose; }) && Find(r, [&] { return r.Last.Copy.find(L"EpiPort 1.0.0.7") != std::wstring::npos && r.Last.Copy.find(L"SpacewarFpWbdi 1.0.0.3") != std::wstring::npos && r.Last.Copy.find(L"EpiI2c 1.0.0.7") != std::wstring::npos; }) && !Find(r, [&] { return r.Last.ClearGuard; }));
         r.M.Platform.AutoGuard = 1;
         r.M.Elevated = false;
         CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));            // non-elevated triggers UAC automatically
@@ -581,7 +604,7 @@ static void Switches(int part)
     CHECK(Find(r, [&] { return r.S.App.Language == 2; }) && !Find(r, [&] { return r.Last.DropLegacy; }));
     r.M.Legacy = 1;
     CHECK(Find(r, [&] { return r.Last.DropLegacy; }) && Find(r, [&] { return r.Last.AutoStart && !*r.Last.AutoStart; }) && Find(r, [&] { return r.Last.Hide; }) && Find(r, [&] { return r.Last.Exit; }));
-    CHECK(Find(r, [&] { return r.Last.OpenDisplay; }) && !Find(r, [&] { return r.Last.Rotation.has_value(); }));
+    CHECK(Find(r, [&] { return r.Last.OpenDisplay; }) && Find(r, [&] { return r.Last.OpenSignIn; }) && !Find(r, [&] { return r.Last.Rotation.has_value(); }));
     r.M.Elevated = true;
     CHECK(Find(r, [&] { return r.Last.Rotation && !*r.Last.Rotation; }));
     // It takes two buttons: the first one only asks.

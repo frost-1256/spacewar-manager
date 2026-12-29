@@ -24,6 +24,7 @@ namespace sys {
 
 enum class Health { Absent, Online, Disabled, Fault };
 enum DeviceIndex { kDevPort, kDevPmic, kDevGlyph, kDevHaptics, kDevFlash, kDevCamera, kDevCameraDiag, kDevSensorRpc, kDevSensors, kDevAudio, kDevGpu,
+                   kDevFingerprint, kDevQupI2c, kDevQupI2cSpb, kDevQupUart, kDevQupGpi, kDevQupSpi,
                    kDevTouch, kDevWifi, kDevBluetooth, kDevAdsp, kDevices };
 struct DeviceId { const wchar_t* Name; const wchar_t* Hardware[2]; const wchar_t* Service; };    // Service: another way to find it, or null
 inline constexpr DeviceId kIds[] = {
@@ -38,6 +39,12 @@ inline constexpr DeviceId kIds[] = {
     {L"EpiSensors", {L"ROOT\\EPISENSORS", nullptr}, nullptr},
     {L"EpiAudio", {L"ROOT\\EPIAUDIO", L"ACPI\\AKAT0002"}, L"EpiAudio"},
     {L"Epinephrine Adreno 642L", {L"ACPI\\AKAT0001", L"ACPI\\VEN_AKAT&DEV_0001"}, nullptr},
+    {L"SpacewarFpWbdi", {L"ROOT\\SPACEWARFPWBDI", nullptr}, L"SpacewarFpWbdi"},
+    {L"EpiI2c", {L"ROOT\\EPII2C", nullptr}, L"EpiI2c"},
+    {L"EpiI2cSpb", {nullptr, nullptr}, L"EpiI2cSpb"},
+    {L"EpiUart", {nullptr, nullptr}, L"EpiUart"},
+    {L"EpiGpi", {nullptr, nullptr}, L"EpiGpi"},
+    {L"EpiSpi", {nullptr, nullptr}, L"EpiSpi"},
     {L"Touch FT3680", {L"ACPI\\FTSX3680", L"ACPI\\VEN_FTSX&DEV_3680"}, nullptr},
     {L"Wi-Fi WCN6750", {L"WPSS\\VEN_QCOM&DEV_0A28", nullptr}, nullptr},
     {L"Bluetooth", {L"ACPI\\QCOM0A6B", L"ACPI\\VEN_QCOM&DEV_0A6B"}, nullptr},
@@ -73,6 +80,16 @@ inline Health HealthOf(bool present, ULONG status, ULONG problem)
     if ((status & DN_HAS_PROBLEM) != 0) return problem == CM_PROB_DISABLED ? Health::Disabled : Health::Fault;
     return (status & DN_STARTED) != 0 ? Health::Online : Health::Fault;
 }
+inline int HealthRank(Health h)
+{
+    switch (h) {
+    case Health::Online: return 3;
+    case Health::Fault: return 2;
+    case Health::Disabled: return 1;
+    default: return 0;
+    }
+}
+inline bool BetterHealth(Health current, Health candidate) { return HealthRank(candidate) > HealthRank(current); }
 
 enum class Lens { Front, Wide, Ultrawide, Count };
 constexpr int kLenses = static_cast<int>(Lens::Count);
@@ -138,8 +155,8 @@ inline DeviceScan ScanDevices()
             const bool present = CM_Get_DevNode_Status(&status, &problem, device.DevInst, 0) == CR_SUCCESS;
             const Health health = HealthOf(present, status, problem);
             DeviceInfo& info = out.Devices[d];
-            // Left-over entries of old installations do not hide the one that works.
-            if (health == Health::Absent || info.State == Health::Online) continue;
+            // Prefer Online over Fault over Disabled over Absent regardless of enumeration order.
+            if (!BetterHealth(info.State, health)) continue;
             info.State = health;
             info.Problem = problem;
             info.Instance = instance;

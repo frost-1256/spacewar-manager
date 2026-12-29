@@ -15,6 +15,7 @@ public:
         Program(u);
         Sensors(u);
         TouchWake(u);
+        Fingerprint(u);
         Maintenance(u);
         About(u);
     }
@@ -79,6 +80,35 @@ private:
         } else {
             g.Note(u.L(L"Requires FT3680Touch 24.0.0.5", L"FT3680Touch 24.0.0.5 が必要"), color::Secondary);
         }
+    }
+
+    static void Fingerprint(Ui& u)
+    {
+        Gui& g = u.G;
+        const Model& m = u.M;
+        g.Section(u.L(L"Fingerprint", L"指紋認証"), 0);
+        const sys::DeviceInfo& d = m.Devices.Devices[sys::kDevFingerprint];
+        const Rect r = g.Row(44, 6);
+        g.Circle({r.left + 5, r.top + 13}, 4, Ui::HealthColor(d.State));
+        g.Text(Rect{r.left + 18, r.top + 2, r.right - 90, r.top + 23}, sys::kIds[sys::kDevFingerprint].Name, 13);
+        g.Fit(Rect{r.left + 18, r.top + 22, r.right, r.bottom}, d.Instance.empty() ? std::wstring(sys::kIds[sys::kDevFingerprint].Hardware[0]) : d.Instance + L"  " + d.Version, 11, color::Secondary, Align::Left, false, Font::Mono);
+        g.Mono(Rect{r.right - 90, r.top + 2, r.right, r.top + 23}, d.State == sys::Health::Fault ? Ui::Print(u.L(L"Code %lu", L"コード %lu"), d.Problem) : u.HealthText(d.State), 12, Ui::HealthColor(d.State), Align::Right);
+        g.Divider();
+        if (m.Platform.Known) {
+            const auto service = [&](const wchar_t* name, const std::optional<DWORD>& state) {
+                const bool running = state && *state == SERVICE_RUNNING;
+                const std::wstring text = !state ? u.L(L"Not installed", L"未導入")
+                                        : running ? u.L(L"Running", L"動作中")
+                                                  : u.L(L"Stopped", L"停止中");
+                u.Line(name, text, running ? color::Success : !state ? color::Muted : kAmber);
+            };
+            service(L"WbioSrvc", m.Platform.WbioSrvcState);
+            service(L"SpacewarFodOverlay", m.Platform.FodOverlayState);
+            g.EndLines();
+        } else {
+            g.Note(u.L(L"Open Diagnostics to check Windows Hello and FOD overlay status.", L"Windows Hello と FOD オーバーレイの状態は「診断」タブで確認できます。"));
+        }
+        if (g.Button(Gui::Id("signinsettings"), g.Row(44), u.L(L"Open Sign-in options", L"「サインイン オプション」を開く"))) u.Out.OpenSignIn = true;
     }
 
     void Maintenance(Ui& u)

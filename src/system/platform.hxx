@@ -7,8 +7,10 @@
 #define NOMINMAX
 #endif
 #include "../ioctl/layout.hxx"
+#include <winsvc.h>
 #include <winternl.h>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
@@ -54,6 +56,10 @@ struct PlatformInfo {
     int DwmMb = -1;                             // working set, -1: not known
     std::optional<DWORD> AutoGuard, SleepStudyDisabled, HibernateEnabled, SlateMode, Qci2cStart;
     std::optional<DWORD> SensorRpcState;        // EPIRPC_STATE from \\.\EpiSensorRpc, empty if unavailable
+    std::optional<DWORD> WbioSrvcState;
+    std::optional<DWORD> FodOverlayState;
+    std::optional<bool> FpEngineAdapter;
+    std::optional<DWORD> QcTreeFsListener;
     uint64_t UptimeSeconds = 0;
     std::wstring Windows;                       // "10.0.26100.1234"
 };
@@ -65,6 +71,25 @@ inline std::optional<DWORD> ReadNumber(const wchar_t* key, const wchar_t* value)
     DWORD data = 0, size = sizeof(data);
     if (RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_DWORD, nullptr, &data, &size) != ERROR_SUCCESS) return {};
     return data;
+}
+inline std::optional<DWORD> ReadServiceState(const wchar_t* serviceName)
+{
+    const SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return {};
+    const SC_HANDLE service = OpenServiceW(scm, serviceName, SERVICE_QUERY_STATUS);
+    std::optional<DWORD> state;
+    if (service) {
+        SERVICE_STATUS status = {};
+        if (QueryServiceStatus(service, &status)) state = status.dwCurrentState;
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(scm);
+    return state;
+}
+inline bool FileExists(const std::wstring& path)
+{
+    const DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 inline bool SensorRpcStateActive(DWORD state)
 {
@@ -184,6 +209,13 @@ inline PlatformInfo ReadPlatform(int64_t now)
     out.HibernateEnabled = ReadNumber(L"SYSTEM\\CurrentControlSet\\Control\\Power", L"HibernateEnabled");
     out.SlateMode = ReadNumber(L"SYSTEM\\CurrentControlSet\\Control\\PriorityControl", L"ConvertibleSlateMode");
     out.Qci2cStart = ReadNumber(L"SYSTEM\\CurrentControlSet\\Services\\qci2c", L"Start");
+    out.WbioSrvcState = ReadServiceState(L"WbioSrvc");
+    out.FodOverlayState = ReadServiceState(L"SpacewarFodOverlay");
+    wchar_t sysDir[MAX_PATH] = {};
+    const UINT sysLen = GetSystemDirectoryW(sysDir, static_cast<UINT>(std::size(sysDir)));
+    if (sysLen > 0 && sysLen < std::size(sysDir))
+        out.FpEngineAdapter = FileExists(std::wstring(sysDir, sysLen) + L"\\WinBioPlugIns\\SpacewarEngineAdapter.dll");
+    out.QcTreeFsListener = ReadNumber(L"SYSTEM\\CurrentControlSet\\Services\\QcTrEE\\Parameters", L"FSListener");
     out.UptimeSeconds = GetTickCount64() / 1000;
     const wchar_t* const version = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
     wchar_t build[32] = {};

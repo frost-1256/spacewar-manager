@@ -298,7 +298,17 @@ static void System()
 {
     CHECK(sys::HasId(L"ROOT\\EPICAM\0", sys::kIds[sys::kDevCameraDiag]) && !sys::HasId(L"ROOT\\EPICAMAVS\0", sys::kIds[sys::kDevCameraDiag]) && sys::HasId(L"x\0root\\epicamavs\0", sys::kIds[sys::kDevCamera]));
     CHECK(sys::HasId(L"ACPI\\AKAT0003\0", sys::kIds[sys::kDevGlyph]) && !sys::HasId(L"\0", sys::kIds[sys::kDevPort]));
+    CHECK(sys::HasId(L"ROOT\\SPACEWARFPWBDI\0", sys::kIds[sys::kDevFingerprint]) && sys::HasId(L"ROOT\\EPII2C\0", sys::kIds[sys::kDevQupI2c]));
+    for (const int id : {sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi}) {
+        CHECK(!sys::HasId(L"ACPI\\QCOM0A10\0", sys::kIds[id]) && !sys::IsId(L"ACPI\\QCOM0A10\\2", sys::kIds[id]) && sys::kIds[id].Service != nullptr);
+    }
     CHECK(sys::HealthOf(false, 0, 0) == sys::Health::Absent && sys::HealthOf(true, DN_STARTED, 0) == sys::Health::Online && sys::HealthOf(true, DN_HAS_PROBLEM, CM_PROB_DISABLED) == sys::Health::Disabled && sys::HealthOf(true, DN_HAS_PROBLEM, 10) == sys::Health::Fault);
+    // Multi-instance merge order (e.g. EpiI2cSpb with Online + Disabled buses): Online always wins, Fault beats Disabled, Absent never replaces.
+    CHECK(sys::BetterHealth(sys::Health::Disabled, sys::Health::Online) && !sys::BetterHealth(sys::Health::Online, sys::Health::Disabled));
+    CHECK(sys::BetterHealth(sys::Health::Fault, sys::Health::Online) && !sys::BetterHealth(sys::Health::Online, sys::Health::Fault));
+    CHECK(sys::BetterHealth(sys::Health::Disabled, sys::Health::Fault) && !sys::BetterHealth(sys::Health::Fault, sys::Health::Disabled));
+    CHECK(sys::BetterHealth(sys::Health::Absent, sys::Health::Disabled) && !sys::BetterHealth(sys::Health::Disabled, sys::Health::Absent));
+    CHECK(!sys::BetterHealth(sys::Health::Online, sys::Health::Online) && !sys::BetterHealth(sys::Health::Online, sys::Health::Absent));
     CHECK(sys::RateFor({59, 60, 119}, 60) == 60 && sys::RateFor({59}, 60) == 59 && sys::RateFor({59, 60, 119}, 120) == 119 && sys::RateFor({60}, 90) == 0 && sys::RateFor({}, 60) == 0);
     const sys::DeviceScan here = sys::ScanDevices();                                    // a PC: runs through, finds no phone
     CHECK(!here.CameraConflict());
@@ -339,6 +349,7 @@ static Model Healthy()
     m.Port.Thermal.Valid = 1; m.Port.Thermal.HottestDeciC = 500;
     m.Platform.Known = true; m.Platform.At = 1798423456; m.Platform.TestSigning = true; m.Platform.DwmMb = 200; m.Platform.AutoGuard = 0; m.Platform.SleepStudyDisabled = 1;
     m.Platform.HibernateEnabled = 0; m.Platform.SlateMode = 0; m.Platform.Qci2cStart = 4; m.Platform.UptimeSeconds = 5000; m.Platform.Windows = L"10.0.26100.1";
+    m.Platform.WbioSrvcState = SERVICE_RUNNING; m.Platform.FodOverlayState = SERVICE_RUNNING; m.Platform.FpEngineAdapter = true; m.Platform.QcTreeFsListener = 0;
     m.AudioText = L"SECRET speaker"; m.Message = L"SECRET file"; m.Display.Device = L"SECRET";
     return m;
 }
@@ -349,9 +360,11 @@ static void Diagnosis()
     const auto check = [&](const Model& m, Check c) { return run(m).Checks[static_cast<size_t>(c)]; };
     const Model good = Healthy();
     HealthReport r = run(good);
-    CHECK(r.Drivers.size() == sys::kDevices && r.Driver.Ok == 14 && r.Driver.Total() == 14 && r.System.Ok == 9 && r.Ok() == r.Total() && r.Worst() == Grade::Ok);
+    CHECK(r.Drivers.size() == sys::kDevices && r.Driver.Ok == 20 && r.Driver.Total() == 20 && r.System.Ok == 9 && r.Ok() == r.Total() && r.Worst() == Grade::Ok);
     CHECK(item(good, sys::kDevCameraDiag).Is == Grade::Skipped);
     CHECK(run(Model{}).Worst() == Grade::Unknown && run(Model{}).Total() == 0);     // before the first scan nothing is said
+    for (const int id : {sys::kDevFingerprint, sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi}) CHECK(!Doctor::Core(id));
+    CHECK(Doctor::Core(sys::kDevTouch));
 
     // Each trouble on its own: what it does to its line, and that it does nothing else.
     const auto driver = [&](int id, Grade grade, const wchar_t* text, auto change) {
@@ -381,6 +394,55 @@ static void Diagnosis()
     driver(sys::kDevCamera, Grade::Warn, L"2 of 3", [](Model& m) { m.Devices.Lenses[1] = sys::Health::Absent; });
     driver(sys::kDevCameraDiag, Grade::Error, L"EpiCamAvs", [](Model& m) { m.Devices.Devices[sys::kDevCameraDiag].State = sys::Health::Online; });
     driver(sys::kDevCameraDiag, Grade::Skipped, L"disabled", [](Model& m) { m.Devices.Devices[sys::kDevCameraDiag].State = sys::Health::Disabled; m.Devices.Devices[sys::kDevCameraDiag].Problem = CM_PROB_DISABLED; });
+
+    // Fingerprint (SpacewarFpWbdi): optional when absent, version & service & adapter & QcTrEE checks when online
+    driver(sys::kDevFingerprint, Grade::Skipped, L"not installed (optional)", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint] = {}; });
+    driver(sys::kDevFingerprint, Grade::Skipped, L"disabled", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint].State = sys::Health::Disabled; m.Devices.Devices[sys::kDevFingerprint].Problem = CM_PROB_DISABLED; });
+    driver(sys::kDevFingerprint, Grade::Error, L"Code 10", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint].State = sys::Health::Fault; m.Devices.Devices[sys::kDevFingerprint].Problem = 10; });
+    driver(sys::kDevFingerprint, Grade::Ok, L"Windows Hello & FOD overlay running", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint].Version = L"1.0.0.3"; });
+    driver(sys::kDevFingerprint, Grade::Ok, L"Windows Hello & FOD overlay running", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint].Version = L"1.0.0.3"; m.Platform.QcTreeFsListener.reset(); });
+    driver(sys::kDevFingerprint, Grade::Warn, L"too old, 1.0.0.3 is needed", [](Model& m) { m.Devices.Devices[sys::kDevFingerprint].Version = L"1.0.0.2"; });
+    driver(sys::kDevFingerprint, Grade::Error, L"SpacewarEngineAdapter.dll missing", [](Model& m) { m.Platform.FpEngineAdapter = false; });
+    driver(sys::kDevFingerprint, Grade::Warn, L"WbioSrvc is not running", [](Model& m) { m.Platform.WbioSrvcState = SERVICE_STOPPED; });
+    driver(sys::kDevFingerprint, Grade::Warn, L"WbioSrvc is not running", [](Model& m) { m.Platform.WbioSrvcState.reset(); });
+    driver(sys::kDevFingerprint, Grade::Warn, L"FOD overlay service is not running", [](Model& m) { m.Platform.FodOverlayState = SERVICE_STOPPED; });
+    driver(sys::kDevFingerprint, Grade::Warn, L"FOD overlay service is not running", [](Model& m) { m.Platform.FodOverlayState.reset(); });
+    driver(sys::kDevFingerprint, Grade::Warn, L"QcTrEE FSListener should be 0", [](Model& m) { m.Platform.QcTreeFsListener = 1; });
+    {
+        const auto fpJa = [](const Model& model) {
+            for (const HealthItem& i : Doctor(model, true).Run().Drivers) if (i.Id == sys::kDevFingerprint) return i;
+            CHECK(false);
+            return HealthItem{};
+        };
+        Model f = good;
+        CHECK(fpJa(f).Is == Grade::Ok && fpJa(f).Note == L"Windows Hello・FOD オーバーレイ動作中");
+        f.Devices.Devices[sys::kDevFingerprint] = {};
+        CHECK(fpJa(f).Is == Grade::Skipped && fpJa(f).Note == L"未導入（任意）");
+        f = good; f.Devices.Devices[sys::kDevFingerprint].Version = L"1.0.0.2";
+        CHECK(fpJa(f).Is == Grade::Warn && fpJa(f).Note == L"古いバージョンです（1.0.0.3 が必要）");
+        f = good; f.Platform.FpEngineAdapter = false;
+        CHECK(fpJa(f).Is == Grade::Error && fpJa(f).Note == L"SpacewarEngineAdapter.dll が見つかりません");
+        f = good; f.Platform.WbioSrvcState = SERVICE_STOPPED;
+        CHECK(fpJa(f).Is == Grade::Warn && fpJa(f).Note == L"WbioSrvc が停止しています");
+        f = good; f.Platform.FodOverlayState = SERVICE_STOPPED;
+        CHECK(fpJa(f).Is == Grade::Warn && fpJa(f).Note == L"FOD オーバーレイが停止しています");
+        f = good; f.Platform.QcTreeFsListener = 1;
+        CHECK(fpJa(f).Is == Grade::Warn && fpJa(f).Note == L"QcTrEE FSListener は 0 が推奨です");
+        f = good; f.Platform.Known = false;
+        CHECK(item(f, sys::kDevFingerprint).Is == Grade::Ok && item(f, sys::kDevFingerprint).Note == L"running");
+    }
+
+    // OSS QUPv3 drivers: optional when absent/disabled, Ok when online, Error on fault
+    for (const int id : {sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi}) {
+        driver(id, Grade::Skipped, L"not installed (optional)", [id](Model& m) { m.Devices.Devices[id] = {}; });
+        driver(id, Grade::Skipped, L"disabled", [id](Model& m) { m.Devices.Devices[id].State = sys::Health::Disabled; m.Devices.Devices[id].Problem = CM_PROB_DISABLED; });
+        driver(id, Grade::Error, L"Code 10", [id](Model& m) { m.Devices.Devices[id].State = sys::Health::Fault; m.Devices.Devices[id].Problem = 10; });
+        driver(id, Grade::Ok, L"running", [](Model&) {});
+        Model q = good;
+        q.Devices.Devices[id] = {};
+        const HealthReport qr = Doctor(q, true).Run();
+        for (const HealthItem& i : qr.Drivers) if (i.Id == id) CHECK(i.Is == Grade::Skipped && i.Note == L"未導入（任意）");
+    }
 
     Model m = good;
     m.Platform.AutoGuard = 1;
@@ -504,7 +566,7 @@ static void Diagnosis()
     for (const bool japanese : {false, true}) {
         const std::wstring text = ReportText(m, japanese);
         CHECK(text.rfind(std::wstring(L"# Spacewar Manager ") + kVersion, 0) == 0);
-        for (const wchar_t* part : {L"20 / 23 OK, 2 WARN, 1 ERR", L"- [ERR] Touch FT3680 1.0.0.7: ", L"- [WARN] EpiSensorRpc AutoGuard: 1", L"- [--] EpiCam: ", L"- [OK] EpiPort 1.0.0.7: ", L"Windows: 10.0.26100.1\r\n", L"- [OK] SleepStudyDisabled: 1\r\n"}) CHECK(text.find(part) != std::wstring::npos);
+        for (const wchar_t* part : {L"26 / 29 OK, 2 WARN, 1 ERR", L"- [ERR] Touch FT3680 1.0.0.7: ", L"- [WARN] EpiSensorRpc AutoGuard: 1", L"- [--] EpiCam: ", L"- [OK] EpiPort 1.0.0.7: ", L"- [OK] SpacewarFpWbdi 1.0.0.7: ", L"Windows: 10.0.26100.1\r\n", L"- [OK] SleepStudyDisabled: 1\r\n"}) CHECK(text.find(part) != std::wstring::npos);
         for (const wchar_t* part : {L"SECRET", L"\\", L"ROOT", L"ACPI", L"@"}) CHECK(text.find(part) == std::wstring::npos);
         for (size_t i = 0; i < text.size(); ++i) CHECK(text[i] != L'\n' || (i > 0 && text[i - 1] == L'\r'));
         CHECK(std::count(text.begin(), text.end(), L'[') == static_cast<ptrdiff_t>(sys::kDevices) + static_cast<ptrdiff_t>(Check::Count));
@@ -513,6 +575,12 @@ static void Diagnosis()
     // The real questions to Windows, on this PC
     const sys::PlatformInfo here = sys::ReadPlatform(5);
     CHECK(here.Known && here.At == 5 && here.TestSigning.has_value() && here.DwmMb > 0 && here.UptimeSeconds > 0 && here.Windows.rfind(L"10.0.", 0) == 0);
+    CHECK(here.FpEngineAdapter.has_value());
+    CHECK(!sys::ReadServiceState(L"SpacewarNoSuchService_Test").has_value());
+    CHECK(sys::ReadServiceState(L"RpcSs").value_or(0) == SERVICE_RUNNING);
+    wchar_t sysDir[MAX_PATH] = {};
+    const UINT sysLen = GetSystemDirectoryW(sysDir, static_cast<UINT>(std::size(sysDir)));
+    CHECK(sysLen > 0 && sys::FileExists(std::wstring(sysDir, sysLen) + L"\\kernel32.dll") && !sys::FileExists(std::wstring(sysDir, sysLen) + L"\\SpacewarNoSuchFile_Test.dll"));
     CHECK(!sys::ReadNumber(L"SYSTEM\\CurrentControlSet\\Services\\SpacewarNoSuchService_Test", L"Start").has_value());
     CHECK(sys::ReadNumber(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR").has_value());
     CHECK(sys::HasId(L"ACPI\\VEN_AKAT&DEV_0001&SUBSYS_IDP07325&REV_0118\0", sys::kIds[sys::kDevGpu]) && sys::HasId(L"WPSS\\VEN_QCOM&DEV_0A28&X\0", sys::kIds[sys::kDevWifi]) && !sys::HasId(L"ACPI\\QCOM0A1BX\0", sys::kIds[sys::kDevAdsp]));
@@ -696,7 +764,7 @@ static void TouchWake()
 {
     Settings defaults;
     CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
-    CHECK(std::wstring(kVersion) == L"1.0.0.9");
+    CHECK(std::wstring(kVersion) == L"1.0.0.10");
 
     // Truth table for event-driven proximity subscription (zero idle power).
     CHECK(!NeedProximitySubscription(false, false, false));

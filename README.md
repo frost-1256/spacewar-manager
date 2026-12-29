@@ -8,18 +8,17 @@ An independent open-source project. Not affiliated with Nothing or Qualcomm.
 > **Warning: switch Battery Share off before you plug in a USB-PD charger.** On the Nothing Phone (1), plugging one in while reverse wireless
 > charging was on switched the phone off at once. The app shows this warning while Battery Share is on; the driver looks only once a second.
 
-**Status:** Live-verified on Nothing Phone (1) (Windows 11 ARM64) with `EpiPort 1.0.0.8`, `EpiGlyph 1.0.0.3`, `EpiHaptics 1.0.0.3`, `EpiFlash 1.0.0.3`, `EpiCamAvs 1.0.0.7`, `EpiSensors 1.0.0.1`, and Epinephrine Adreno 642L (`23/23 OK` in Diagnostics).
+**Status:** `v1.0.0.10` — Live-verified on Nothing Phone (1) (Windows 11 ARM64) with `EpiPort 1.0.0.8`, `EpiGlyph 1.0.0.5`, `EpiHaptics 1.0.0.3`, `EpiFlash 1.0.0.3`, `EpiCamAvs 1.0.0.7`, `EpiSensorRpc 1.0.0.4`, `EpiSensors 1.0.0.1`, `EpiAudio 1.1.0.2`, Epinephrine Adreno 642L, Windows Hello Fingerprint (`SpacewarFpWbdi 1.0.0.3` + `SpacewarFodOverlay`), and OSS QUPv3 (`EpiI2c 1.0.0.7`, `EpiI2cSpb 1.0.0.5`, `EpiUart 1.0.0.9`, `EpiGpi 1.0.0.5`, `EpiSpi 1.0.0.6`).
 
 ## Pages
 
-- **Dashboard**: battery, power, temperatures; quick switches for flashlight, 60/90/120 Hz, Battery Share, charge limit, Glyph and haptics; state of all drivers.
+- **Dashboard**: battery, power, temperatures; quick switches for flashlight, 60/90/120 Hz, Battery Share, charge limit, Glyph and haptics; state of key drivers including Fingerprint.
 - **Power**: USB-C, Qi and battery values, charge limit, current limit, bypass charging, Battery Share, USB role, temperatures, history. Needs EpiPort 1.0.0.7.
 - **Glyph**: Dynamic Lighting, solid, battery gauge, music sync, patterns, sequencer, raw channels, with a live picture of the back. Needs EpiGlyph.
 - **Haptics**: touch, typing and music kick sync, test pulse. Needs EpiHaptics 1.0.0.3.
 - **Camera & Flash**: flashlight 10 to 300 mA, flash test, state of the three cameras. Needs EpiFlash, EpiCamAvs.
-- **Diagnostics**: state of all drivers and of the hardware, live counters, and the settings of Windows that the drivers need; a report for the clipboard
-  without names, addresses or paths.
-- **System**: refresh rate, sensors, automatic rotation, restart of the desktop window manager, language, autostart, tray.
+- **Diagnostics**: state of all drivers (including optional Windows Hello Fingerprint and OSS QUPv3 drivers) and of the hardware, live counters, and the settings and services of Windows that the drivers need (`WbioSrvc`, `SpacewarFodOverlay`, `SpacewarEngineAdapter.dll`, `QcTrEE FSListener`); a report for the clipboard without names, addresses or paths.
+- **System**: refresh rate, sensors, automatic rotation, touch wake, Fingerprint (`SpacewarFpWbdi`, `WbioSrvc`, `SpacewarFodOverlay`, Sign-in options), restart of the desktop window manager, language, autostart, tray.
 
 Battery Share, the LED and a USB charger load the same boost converter. The app never switches on two of them: right before Battery Share or the light goes
 on, it asks both drivers for their real state, and refuses if it cannot be sure. EpiPort 1.0.0.8 and EpiFlash 1.0.0.3

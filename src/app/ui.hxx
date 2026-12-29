@@ -73,7 +73,7 @@ struct Requests {
     FileDialog Dialog = FileDialog::None;
     int Hz = 0;
     std::optional<bool> AutoStart, Rotation;
-    bool DropLegacy = false, OpenCamera = false, OpenDisplay = false, RestartDwm = false, Rescan = false;
+    bool DropLegacy = false, OpenCamera = false, OpenDisplay = false, OpenSignIn = false, RestartDwm = false, Rescan = false;
     bool Diagnose = false, ClearGuard = false;
     std::wstring Copy;                          // for the clipboard
     std::optional<int> Tab;                     // another page

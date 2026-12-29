@@ -173,7 +173,7 @@ private:
     static void Drivers(Ui& u)
     {
         Gui& g = u.G;
-        const int devices[] = {sys::kDevPort, sys::kDevGlyph, sys::kDevHaptics, sys::kDevFlash, sys::kDevCamera, sys::kDevSensors, sys::kDevGpu};
+        const int devices[] = {sys::kDevPort, sys::kDevGlyph, sys::kDevHaptics, sys::kDevFlash, sys::kDevCamera, sys::kDevSensors, sys::kDevFingerprint, sys::kDevGpu};
         const int count = static_cast<int>(std::size(devices)), perRow = g.Width() >= 560 ? 4 : 2;
         Rect row = {};
         for (int i = 0; i < count; ++i) {
@@ -181,8 +181,11 @@ private:
             const Rect c = Gui::Cell(row, i % perRow, perRow);
             const sys::DeviceInfo& d = u.M.Devices.Devices[devices[i]];
             const sys::Health health = HealthOf(u.M, devices[i]);
+            const wchar_t* label = devices[i] == sys::kDevGpu ? L"Epinephrine GPU"
+                                 : devices[i] == sys::kDevFingerprint ? u.L(L"Fingerprint", L"指紋認証")
+                                 : sys::kIds[devices[i]].Name;
             g.Circle({c.left + 5, c.top + 10}, 4, Ui::HealthColor(health));
-            g.Fit(Rect{c.left + 17, c.top, c.right, c.top + 19}, devices[i] == sys::kDevGpu ? L"Epinephrine GPU" : sys::kIds[devices[i]].Name, 12.5f, health == sys::Health::Absent ? color::Secondary : color::Primary);
+            g.Fit(Rect{c.left + 17, c.top, c.right, c.top + 19}, label, 12.5f, health == sys::Health::Absent ? color::Secondary : color::Primary);
             g.Mono(Rect{c.left + 17, c.top + 18, c.right, c.bottom}, health == sys::Health::Online && !d.Version.empty() ? d.Version : u.HealthText(health), 10.5f, health == sys::Health::Fault ? color::SignalText : color::Secondary);
         }
         // The whole card leads to the details.

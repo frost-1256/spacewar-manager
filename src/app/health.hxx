@@ -76,6 +76,7 @@ public:
     {
         HealthReport r;
         for (const int id : {sys::kDevPmic, sys::kDevPort, sys::kDevGlyph, sys::kDevHaptics, sys::kDevFlash, sys::kDevCamera, sys::kDevCameraDiag, sys::kDevSensorRpc, sys::kDevSensors, sys::kDevAudio, sys::kDevGpu,
+                             sys::kDevFingerprint, sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi,
                              sys::kDevTouch, sys::kDevWifi, sys::kDevBluetooth, sys::kDevAdsp}) r.Drivers.push_back(Driver(id));
         for (int i = 0; i < static_cast<int>(Check::Count); ++i) r.Checks.push_back(System(static_cast<Check>(i)));
         const auto count = [](const std::vector<HealthItem>& items, HealthReport::Sum* sum) {
@@ -115,10 +116,16 @@ private:
         h.Name = sys::kIds[id].Name;
         h.Version = d.Version;
         if (!m_.Scanned) { h.Note = L(L"checking\u2026", L"確認中\u2026"); return h; }
-        const bool optional = id == sys::kDevCameraDiag;
+        const bool optional = id == sys::kDevCameraDiag ||
+                              id == sys::kDevFingerprint ||
+                              id == sys::kDevQupI2c || id == sys::kDevQupI2cSpb ||
+                              id == sys::kDevQupUart || id == sys::kDevQupGpi || id == sys::kDevQupSpi;
         if (d.State == sys::Health::Absent) {
             h.Is = optional ? Grade::Skipped : Core(id) ? Grade::Error : Grade::Warn;
-            h.Note = optional ? L(L"not needed, only for tests", L"任意（テスト用のドライバー）") : Core(id) ? L(L"Windows does not find the hardware", L"ハードウェアが見つかりません") : L(L"not installed", L"インストールされていません");
+            h.Note = id == sys::kDevCameraDiag ? L(L"not needed, only for tests", L"任意（テスト用のドライバー）")
+                   : optional ? L(L"not installed (optional)", L"未導入（任意）")
+                   : Core(id) ? L(L"Windows does not find the hardware", L"ハードウェアが見つかりません")
+                              : L(L"not installed", L"インストールされていません");
             return h;
         }
         if (d.State == sys::Health::Disabled) {
@@ -205,6 +212,21 @@ private:
             }
             if (m_.Platform.AutoGuard.value_or(0) != 0) return Set(h, Grade::Warn, GuardText());
             return;
+        case sys::kDevFingerprint: {
+            const uint64_t version = VersionNumber(d.Version);
+            if (version != 0 && version < VersionNumber(L"1.0.0.3"))
+                return Set(h, Grade::Warn, L(L"too old, 1.0.0.3 is needed", L"古いバージョンです（1.0.0.3 が必要）"));
+            if (!m_.Platform.Known) return;
+            if (m_.Platform.FpEngineAdapter && !*m_.Platform.FpEngineAdapter)
+                return Set(h, Grade::Error, L(L"SpacewarEngineAdapter.dll missing", L"SpacewarEngineAdapter.dll が見つかりません"));
+            if (!m_.Platform.WbioSrvcState || *m_.Platform.WbioSrvcState != SERVICE_RUNNING)
+                return Set(h, Grade::Warn, L(L"WbioSrvc is not running", L"WbioSrvc が停止しています"));
+            if (!m_.Platform.FodOverlayState || *m_.Platform.FodOverlayState != SERVICE_RUNNING)
+                return Set(h, Grade::Warn, L(L"FOD overlay service is not running", L"FOD オーバーレイが停止しています"));
+            if (m_.Platform.QcTreeFsListener && *m_.Platform.QcTreeFsListener != 0)
+                return Set(h, Grade::Warn, L(L"QcTrEE FSListener should be 0", L"QcTrEE FSListener は 0 が推奨です"));
+            return Set(h, Grade::Ok, L(L"Windows Hello & FOD overlay running", L"Windows Hello・FOD オーバーレイ動作中"));
+        }
         default: return;
         }
     }

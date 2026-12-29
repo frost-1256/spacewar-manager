@@ -347,6 +347,7 @@ private:
         if (!r.Copy.empty()) model_.Copied = CopyText(r.Copy) ? 1 : -1;
         if (r.OpenCamera) (void)sys::Launch(window_, L"microsoft.windows.camera:");
         if (r.OpenDisplay) (void)sys::Launch(window_, L"ms-settings:display");
+        if (r.OpenSignIn) (void)sys::Launch(window_, L"ms-settings:signinoptions");
         if (r.RestartDwm) { SaveSettings(); model_.DwmFailed = !sys::RestartDwm(window_); }
         // These open windows of their own, not in the middle of an input message.
         if (r.Dialog != FileDialog::None) PostMessageW(window_, WM_FILE, static_cast<WPARAM>(r.Dialog), 0);
