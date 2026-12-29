@@ -27,6 +27,8 @@ for f, r, a in [(u.CreateDesktopW, w.HANDLE, [w.LPCWSTR, w.LPVOID, w.LPVOID, w.D
                 (u.SendMessageTimeoutW, w.LPARAM, [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, w.LPVOID]),
                 (u.IsWindowVisible, w.BOOL, [w.HWND]),
                 (u.ShowWindow, w.BOOL, [w.HWND, ctypes.c_int]), (u.IsIconic, w.BOOL, [w.HWND]), (u.IsZoomed, w.BOOL, [w.HWND]),
+                (u.SetWindowPos, w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]),
+                (u.GetClientRect, w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
                 (u.DefWindowProcW, w.LPARAM, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]), (u.DestroyWindow, w.BOOL, [w.HWND]),
                 (u.CreateWindowExW, w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD] + [ctypes.c_int] * 4 + [w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]),
                 (k.WaitForSingleObject, w.DWORD, [w.HANDLE, w.DWORD]), (k.GetExitCodeProcess, w.BOOL, [w.HANDLE, w.LPVOID]),
@@ -158,8 +160,9 @@ class Taskbar(threading.Thread):
 
 
 OPEN, TORCH, SHARE_OFF, EXIT, RATE, COMMAND, DRAWN, TRAY_STATE, TRAY = 100, 101, 102, 103, 110, 0x111, 0x8004, 0x8006, 0x8001
-NOTICE = 0x8007
+NOTICE, RESIZES = 0x8007, 0x8009
 CLOSE, SYSCOMMAND, MINIMIZE = 0x10, 0x112, 0xF020
+SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_ASYNCWINDOWPOS = 0x0002, 0x0004, 0x0010, 0x4000
 HIDDEN, ICON, AUTOSTART, LIMIT, TIMER, AUDIO = 1, 2, 4, 8, 16, 32
 
 
@@ -173,6 +176,12 @@ def cpu(p):
 def drawn(h):
     n = ctypes.c_size_t()
     u.SendMessageTimeoutW(h, DRAWN, 0, 0, 2, 2000, ctypes.byref(n))
+    return n.value
+
+
+def resizes(h):
+    n = ctypes.c_size_t()
+    u.SendMessageTimeoutW(h, RESIZES, 0, 0, 2, 2000, ctypes.byref(n))
     return n.value
 
 
@@ -277,12 +286,26 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
     u.PostMessageW(h, COMMAND, EXIT, 0)
     check(ended(after), "ends")
 
-    # Without the background option X is the end.
+    # Without the background option X is the end. Also verify coalesced resize and minimize/restore.
     options["app"]["tray"] = False
     settings.write_text(json.dumps(options), "utf-8")
     app = start()
     h = window()
-    check(until(lambda: u.IsWindowVisible(h)), "background option off")
+    check(until(lambda: u.IsWindowVisible(h) and drawn(h) > 0), "background option off")
+    drawn_before, resizes_before = drawn(h), resizes(h)
+    steps = 30
+    for i in range(steps):
+        u.SetWindowPos(h, None, 0, 0, 420 + i * 16, 520 + i * 6, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+    rect = w.RECT()
+    check(until(lambda: u.GetClientRect(h, ctypes.byref(rect)) and rect.right >= 840 and drawn(h) > drawn_before), "rapid resize paints at final size")
+    delta_drawn, delta_resizes = drawn(h) - drawn_before, resizes(h) - resizes_before
+    check(alive(h) and delta_resizes >= 1 and delta_resizes <= delta_drawn and delta_resizes < steps,
+          f"resize coalesced ({steps} SetWindowPos -> {delta_resizes} Resize(), {delta_drawn} frames)")
+    u.ShowWindow(h, 6)                          # SW_MINIMIZE
+    check(until(lambda: u.IsIconic(h) and (state(h) & HIDDEN) != 0), "minimized without tray drops visibility")
+    drawn_min = drawn(h)
+    u.ShowWindow(h, 9)                          # SW_RESTORE
+    check(until(lambda: not u.IsIconic(h) and (state(h) & HIDDEN) == 0 and drawn(h) > drawn_min), "restored without tray repaints cleanly")
     u.PostMessageW(h, CLOSE, 0, 0)
     check(ended(app), "X ends the program")
 

@@ -32,7 +32,8 @@ constexpr UINT WM_TRAY = WM_APP + 1, WM_SHOW_AGAIN = WM_APP + 2, WM_FILE = WM_AP
                WM_HIDE_TO_TRAY = WM_APP + 5,    // wParam 1: always, 0: only if the window is still minimized
                WM_STATE = WM_APP + 6,           // answers with kState bits, for app_test.py
                WM_NOTICE_TEST = WM_APP + 7,     // shows the notification of battery share, for app_test.py
-               WM_NEWS = WM_APP + 8;            // a thread has something new
+               WM_NEWS = WM_APP + 8,            // a thread has something new
+               WM_RESIZES = WM_APP + 9;         // answers with the number of render-target Resize() calls, for app_test.py
 constexpr LRESULT kStateHidden = 1, kStateIcon = 2, kStateAutostart = 4, kStateLimit = 8, kStateTimer = 16, kStateAudio = 32;
 constexpr UINT_PTR kFrameTimer = 1, kSaveTimer = 2, kTrayTimer = 3;
 constexpr UINT kMenuOpen = 100, kMenuTorch = 101, kMenuShareOff = 102, kMenuExit = 103, kMenuRate = 110;
@@ -142,13 +143,21 @@ private:
         case WM_SIZE:
             if (wParam == SIZE_MINIMIZED) {
                 // Hiding right here would race with the animation of the shell.
+                resizePending_ = false;
                 SetVisible(false);
                 if (settings_.App.Tray) PostMessageW(window, WM_HIDE_TO_TRAY, 0, 0);
                 return 0;
             }
             SetVisible(IsWindowVisible(window) != FALSE);
-            if (target_ && FAILED(target_->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam))))) DropTarget();
-            InvalidateRect(window, nullptr, FALSE);
+            if (const UINT32 width = LOWORD(lParam), height = HIWORD(lParam); width > 0 && height > 0) {
+                pendingWidth_ = width;
+                pendingHeight_ = height;
+                resizePending_ = true;
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            return 0;
+        case WM_EXITSIZEMOVE:
+            if (resizePending_) InvalidateRect(window, nullptr, FALSE);
             return 0;
         case WM_DPICHANGED: {
             const RECT* r = reinterpret_cast<const RECT*>(lParam);
@@ -215,6 +224,7 @@ private:
         case WM_ACTIVATE: if (LOWORD(wParam) != WA_INACTIVE) ReadAutostart(); break;    // Windows may have changed it
         case WM_SHOW_AGAIN: Show(); return 1;
         case WM_DRAWN: return drawn_;
+        case WM_RESIZES: return resizes_;
         case WM_FILE: Dialog(static_cast<FileDialog>(wParam)); return 0;
         case WM_COMMAND: Command(LOWORD(wParam)); return 0;
         case WM_DEVICECHANGE: Devices(wParam, reinterpret_cast<const DEV_BROADCAST_HDR*>(lParam)); return TRUE;
@@ -255,15 +265,40 @@ private:
     {
         gui_.ForgetTarget();
         target_.Reset();
+        resizePending_ = false;
     }
     void Paint()
     {
         RECT client;
         GetClientRect(window_, &client);
         if (!visible_ || client.right <= 0 || client.bottom <= 0) return;
+        const UINT32 width = static_cast<UINT32>(client.right), height = static_cast<UINT32>(client.bottom);
         const float dpi = static_cast<float>(GetDpiForWindow(window_));
+        if (target_) {
+            if (resizePending_ && (pendingWidth_ != width || pendingHeight_ != height)) {
+                pendingWidth_ = width;
+                pendingHeight_ = height;
+            }
+            const UINT32 targetWidth = resizePending_ && pendingWidth_ > 0 ? pendingWidth_ : width;
+            const UINT32 targetHeight = resizePending_ && pendingHeight_ > 0 ? pendingHeight_ : height;
+            const D2D1_SIZE_U current = target_->GetPixelSize();
+            if (resizePending_ || current.width != targetWidth || current.height != targetHeight) {
+                resizePending_ = false;
+                if (current.width != targetWidth || current.height != targetHeight) {
+                    const HRESULT hr = target_->Resize(D2D1::SizeU(targetWidth, targetHeight));
+                    ++resizes_;
+                    if (FAILED(hr)) {
+                        DropTarget();
+                        if (hr != D2DERR_RECREATE_TARGET && ++drawFailures_ >= 3) software_ = true;
+                    }
+                }
+            }
+        }
         if (!target_) {
-            const auto size = D2D1::SizeU(static_cast<UINT32>(client.right), static_cast<UINT32>(client.bottom));
+            resizePending_ = false;
+            pendingWidth_ = width;
+            pendingHeight_ = height;
+            const auto size = D2D1::SizeU(width, height);
             const auto create = [&](D2D1_RENDER_TARGET_TYPE type) {
                 return d2d_->CreateHwndRenderTarget(D2D1::RenderTargetProperties(type, D2D1::PixelFormat(), dpi, dpi), D2D1::HwndRenderTargetProperties(window_, size), &target_);
             };
@@ -680,9 +715,9 @@ private:
     HINSTANCE instance_ = nullptr;
     HWND window_ = nullptr;
     UINT taskbarCreated_ = 0, drawFailures_ = 0;
-    UINT32 pointer_ = 0;
-    LRESULT drawn_ = 0;
-    bool software_ = false, pressed_ = false, finished_ = false, visible_ = false, ticking_ = false, diagnosing_ = false;
+    UINT32 pointer_ = 0, pendingWidth_ = 0, pendingHeight_ = 0;
+    LRESULT drawn_ = 0, resizes_ = 0;
+    bool software_ = false, pressed_ = false, finished_ = false, visible_ = false, ticking_ = false, diagnosing_ = false, resizePending_ = false;
     bool inTray_ = false, trayVersion4_ = false, menuOpen_ = false, displayOff_ = false;
     HPOWERNOTIFY powerNotify_ = nullptr;
     int firstShow_ = 0;                         // how to show the window for the first time, 0: done
