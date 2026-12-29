@@ -292,6 +292,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data:
     h = window()
     check(until(lambda: state(h) & AUTOSTART), "the program sees it")
     check(ended(start("--autostart", "off")) and until(lambda: not state(h) & AUTOSTART), "--autostart off, also while the program runs")
+
+    # --reset-sensor-guard helper mode runs headlessly without conflicting with the running GUI instance.
+    helper = start("--reset-sensor-guard")
+    hcode = w.DWORD(99)
+    hdone = k.WaitForSingleObject(helper.process, 8000) == 0
+    k.GetExitCodeProcess(helper.process, ctypes.byref(hcode))
+    check(hdone and (hcode.value == 0 or (hcode.value >> 24) in (1, 2, 3)), f"--reset-sensor-guard exits cleanly while app runs (0x{hcode.value:08X})")
+    check(alive(h) and not u.IsWindowVisible(h), "running app stays untouched after --reset-sensor-guard")
+
     u.PostMessageW(h, COMMAND, EXIT, 0)
     check(ended(app), "ends")
     for wrong in (["--autostart"], ["--autostart", "maybe"]):

@@ -151,9 +151,20 @@ private:
             if (showGuard) {
                 const bool bootGuard = SensorGuardRunningBootGuard(m.Platform);
                 const bool enabled = CanResetSensorGuard(m.Platform, m.Elevated) && !m.Diagnosing;
-                if (g.Button(Gui::Id("guard"), g.Row(44, 8), u.L(L"Reset AutoGuard & Start", L"AutoGuard リセット＆開始"), false, enabled)) u.Out.ClearGuard = true;
+                const Rect btn = g.Row(44, 8);
+                const wchar_t* label = !m.Elevated
+                    ? u.L(L"      Reset AutoGuard & Start", L"      AutoGuard リセット＆開始")
+                    : u.L(L"Reset AutoGuard & Start", L"AutoGuard リセット＆開始");
+                if (g.Button(Gui::Id("guard"), btn, label, false, enabled)) u.Out.ClearGuard = true;
+                if (!m.Elevated && g.Visible(btn)) {
+                    const float fullW = g.TextWidth(label, 13);
+                    const float shieldX = std::max(btn.left + 12.0f, (btn.left + btn.right - fullW) / 2.0f);
+                    g.Icon(shieldX, (btn.top + btn.bottom) / 2.0f - 8.1f, ui::icon::Shield, 1.8f, enabled ? color::Primary : color::Muted);
+                }
                 g.Note(bootGuard ? u.L(L"EpiSensorRpc is running its startup guard and clears it automatically after a healthy minute.", L"EpiSensorRpc は起動時ガード監視中です。正常なら約 1 分後に自動で解除されます。")
-                       : !m.Elevated ? u.L(L"Needs administrator rights: quit the app and start it with \"Run as administrator\".", L"管理者権限が必要です。アプリを終了し、「管理者として実行」で開いてください。")
+                       : !m.Elevated ? (!m.Platform.SensorRpcState && m.Platform.UptimeSeconds < 70
+                                        ? u.L(L"Opens UAC to clear AutoGuard and start EpiSensorRpc without restarting Windows (during the first minute after boot, startup guard may still clear on its own).", L"管理者確認（UAC）を開き、Windows を再起動せずに AutoGuard をリセットして EpiSensorRpc を開始します（起動後約 1 分間は自動解除待ちの場合があります）。")
+                                        : u.L(L"Opens UAC to clear AutoGuard and start EpiSensorRpc immediately without restarting Windows.", L"管理者確認（UAC）を開き、Windows を再起動せずに AutoGuard をリセットして EpiSensorRpc をすぐ開始します。"))
                        : m.Platform.SensorRpcState && *m.Platform.SensorRpcState != EpiRpcAutoBlocked && SensorRpcStoppedOrBlocked(*m.Platform.SensorRpcState)
                                      ? u.L(L"EpiSensorRpc is not running. Clears AutoGuard and starts the sensor service immediately.", L"EpiSensorRpc が停止しています。AutoGuard をリセットし、センサーサービスをすぐ開始します。")
                                      : u.L(L"Clears AutoGuard and starts EpiSensorRpc immediately without restarting Windows.", L"AutoGuard をリセットし、Windows を再起動せずに EpiSensorRpc をすぐ開始します。"));
@@ -162,6 +173,12 @@ private:
                 switch (m.Guard.Result) {
                 case sys::GuardActionResult::Ok:
                     g.Note(u.L(L"AutoGuard was reset and EpiSensorRpc start was requested.", L"AutoGuard をリセットし、EpiSensorRpc の開始を実行しました。"), color::Success);
+                    break;
+                case sys::GuardActionResult::Cancelled:
+                    g.Note(u.L(L"Administrator prompt was cancelled.", L"UAC がキャンセルされました。"), color::Secondary);
+                    break;
+                case sys::GuardActionResult::ElevationFailed:
+                    g.Note(Ui::Print(u.L(L"Could not start the elevated helper (error %lu).", L"管理者権限での実行に失敗しました（エラー %lu）。"), m.Guard.Error), color::SignalText);
                     break;
                 case sys::GuardActionResult::RegistryFailed:
                     g.Note(Ui::Print(u.L(L"Could not reset AutoGuard in the registry (error %lu). Run as administrator.", L"レジストリの AutoGuard をリセットできませんでした（エラー %lu）。管理者として実行してください。"), m.Guard.Error), color::SignalText);

@@ -16,11 +16,36 @@
 namespace epi {
 namespace sys {
 
-enum class GuardActionResult { None, Ok, RegistryFailed, OpenFailed, StartFailed };
+enum class GuardActionResult { None, Ok, RegistryFailed, OpenFailed, StartFailed, Cancelled, ElevationFailed };
 struct GuardOutcome {
     GuardActionResult Result = GuardActionResult::None;
     DWORD Error = ERROR_SUCCESS;
 };
+
+inline constexpr DWORD kGuardExitTagShift = 24;
+inline constexpr DWORD kGuardExitErrMask = 0x00FFFFFFu;
+
+inline DWORD EncodeGuardExitCode(const GuardOutcome& o)
+{
+    switch (o.Result) {
+    case GuardActionResult::Ok: return 0;
+    case GuardActionResult::RegistryFailed: return (1u << kGuardExitTagShift) | (o.Error & kGuardExitErrMask);
+    case GuardActionResult::OpenFailed: return (2u << kGuardExitTagShift) | (o.Error & kGuardExitErrMask);
+    case GuardActionResult::StartFailed: return (3u << kGuardExitTagShift) | (o.Error & kGuardExitErrMask);
+    default: return (4u << kGuardExitTagShift) | (o.Error & kGuardExitErrMask);
+    }
+}
+inline GuardOutcome DecodeGuardExitCode(DWORD code)
+{
+    if (code == 0) return {GuardActionResult::Ok, ERROR_SUCCESS};
+    const DWORD err = code & kGuardExitErrMask;
+    switch (code >> kGuardExitTagShift) {
+    case 1: return {GuardActionResult::RegistryFailed, err};
+    case 2: return {GuardActionResult::OpenFailed, err};
+    case 3: return {GuardActionResult::StartFailed, err};
+    default: return {GuardActionResult::ElevationFailed, code};
+    }
+}
 
 struct PlatformInfo {
     bool Known = false;

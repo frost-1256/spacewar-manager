@@ -46,12 +46,11 @@ inline bool ShowSensorGuardAction(const sys::PlatformInfo& p)
 }
 inline bool SensorGuardRunningBootGuard(const sys::PlatformInfo& p)
 {
-    if (p.SensorRpcState) return p.AutoGuard.value_or(0) != 0 && SensorRpcActive(*p.SensorRpcState) && p.UptimeSeconds < kGuardSeconds;
-    return p.AutoGuard.value_or(0) != 0 && p.UptimeSeconds < kGuardSeconds;
+    return p.SensorRpcState && p.AutoGuard.value_or(0) != 0 && SensorRpcActive(*p.SensorRpcState) && p.UptimeSeconds < kGuardSeconds;
 }
-inline bool CanResetSensorGuard(const sys::PlatformInfo& p, bool elevated)
+inline bool CanResetSensorGuard(const sys::PlatformInfo& p, bool = false)
 {
-    return elevated && ShowSensorGuardAction(p) && !SensorGuardRunningBootGuard(p);
+    return ShowSensorGuardAction(p) && !SensorGuardRunningBootGuard(p);
 }
 
 constexpr Grade GradeOf(int value, int good, int warn) { return value <= good ? Grade::Ok : value <= warn ? Grade::Warn : Grade::Error; }

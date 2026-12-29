@@ -8,6 +8,8 @@
 //                Autostart then goes to a private registry file in DIR, never to HKCU
 //   --autostart on|off   start with Windows; changes only that and opens no window.
 //                Exit code 0: done, 1: refused, 2: wrong usage
+//   --reset-sensor-guard  clear EpiSensorRpc AutoGuard and start it; opens no window.
+//                Exit code encodes GuardOutcome (0: ok, non-zero: tagged failure)
 #include "app/view.hxx"
 #include "app/workers.hxx"
 #include "app/files.hxx"
@@ -715,7 +717,7 @@ private:
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 {
-    bool tray = false, software = false;
+    bool tray = false, software = false, resetSensorGuard = false;
     int tab = 0;
     std::wstring data, autostart;
     for (int i = 1; i < __argc; ++i) {
@@ -725,7 +727,9 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         if (option == L"--tab" && i + 1 < __argc) tab = _wtoi(__wargv[++i]);
         if (option == L"--data" && i + 1 < __argc) data = __wargv[++i];
         if (option == L"--autostart") autostart = i + 1 < __argc ? __wargv[++i] : L"?";
+        if (option == L"--reset-sensor-guard") resetSensorGuard = true;
     }
+    if (resetSensorGuard) return static_cast<int>(sys::EncodeGuardExitCode(sys::ResetAndStartSensorRpc()));
     if (!data.empty()) CreateDirectoryW(data.c_str(), nullptr);
     if (!autostart.empty()) {
         if (autostart != L"on" && autostart != L"off") return 2;

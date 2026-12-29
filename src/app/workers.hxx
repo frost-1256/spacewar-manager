@@ -590,7 +590,7 @@ private:
             lock.unlock();
             if (hz != 0) { now.RateError = sys::SetRate(sys::ReadDisplay(window_), hz); now.RateNumber = number; }
             if (rotation) now.RotationFailed = sys::WriteRotation(*rotation) != ERROR_SUCCESS;
-            if (diagnose) now.Guard = clear ? sys::ResetAndStartSensorRpc() : sys::GuardOutcome{};
+            if (diagnose) now.Guard = clear ? (sys::Elevated() ? sys::ResetAndStartSensorRpc() : sys::ResetAndStartSensorRpcElevated(window_)) : sys::GuardOutcome{};
             now.Display = sys::ReadDisplay(window_);
             now.Rotation = sys::ReadRotation();
             if (scan) {

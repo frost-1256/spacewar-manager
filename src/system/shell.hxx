@@ -5,9 +5,12 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "platform.hxx"
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 #include <string>
+#include <vector>
 
 namespace epi {
 namespace sys {
@@ -60,6 +63,50 @@ inline bool RestartDwm(HWND window)
     info.lpParameters = L"/f /im dwm.exe";
     info.nShow = SW_HIDE;
     return ShellExecuteExW(&info) != FALSE;
+}
+// Runs this executable elevated with --reset-sensor-guard (UAC) and maps its exit code back to GuardOutcome.
+inline GuardOutcome ResetAndStartSensorRpcElevated(HWND window)
+{
+    std::vector<wchar_t> path(MAX_PATH);
+    std::wstring program;
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (length == 0) return {GuardActionResult::ElevationFailed, GetLastError()};
+        if (length < path.size()) { program.assign(path.data(), length); break; }
+        path.resize(path.size() * 2);
+    }
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.hwnd = window;
+    info.lpVerb = L"runas";
+    info.lpFile = program.c_str();
+    info.lpParameters = L"--reset-sensor-guard";
+    info.nShow = SW_HIDE;
+    const BOOL launched = ShellExecuteExW(&info);
+    const DWORD launchError = launched ? ERROR_SUCCESS : GetLastError();
+    if (SUCCEEDED(com)) CoUninitialize();
+
+    if (!launched) {
+        if (launchError == ERROR_CANCELLED) return {GuardActionResult::Cancelled, launchError};
+        return {GuardActionResult::ElevationFailed, launchError};
+    }
+    if (!info.hProcess) return {GuardActionResult::ElevationFailed, ERROR_INVALID_HANDLE};
+
+    const DWORD waited = WaitForSingleObject(info.hProcess, 8000);
+    if (waited != WAIT_OBJECT_0) {
+        const DWORD err = waited == WAIT_TIMEOUT ? WAIT_TIMEOUT : GetLastError();
+        CloseHandle(info.hProcess);
+        return {GuardActionResult::ElevationFailed, err};
+    }
+    DWORD exitCode = 0;
+    const BOOL gotCode = GetExitCodeProcess(info.hProcess, &exitCode);
+    const DWORD codeErr = gotCode ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(info.hProcess);
+    if (!gotCode) return {GuardActionResult::ElevationFailed, codeErr};
+    return DecodeGuardExitCode(exitCode);
 }
 
 } // namespace sys

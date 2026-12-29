@@ -387,20 +387,21 @@ static void Diagnosis()
     r = run(m);
     CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn && r.Warn() == 2 && r.Ok() == r.Total() - 2 && r.Worst() == Grade::Warn);
     CHECK(check(m, Check::AutoGuard).Note.find(L"skipped") != std::wstring::npos);
-    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
+    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && CanResetSensorGuard(m.Platform, false));
     m.Platform.UptimeSeconds = 60;
     CHECK(check(m, Check::AutoGuard).Note.find(L"normal") != std::wstring::npos);
-    CHECK(ShowSensorGuardAction(m.Platform) && SensorGuardRunningBootGuard(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+    // When SensorRpcState is unknown (non-elevated), never lock out the UAC button during early boot.
+    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && CanResetSensorGuard(m.Platform, false));
     m.Platform.AutoGuard.reset();
     CHECK(check(m, Check::AutoGuard).Is == Grade::Skipped);
-    CHECK(!ShowSensorGuardAction(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+    CHECK(!ShowSensorGuardAction(m.Platform) && !CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
 
     // Live \\.\EpiSensorRpc states override the uptime heuristic.
     m = good;
     m.Platform.AutoGuard = 1;
     m.Platform.UptimeSeconds = 20;
     m.Platform.SensorRpcState = EpiRpcAutoBlocked;
-    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
+    CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && CanResetSensorGuard(m.Platform, false));
     CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
     CHECK(check(m, Check::AutoGuard).Note.find(L"AutoBlocked") != std::wstring::npos);
 
@@ -410,7 +411,7 @@ static void Diagnosis()
         m.Platform.AutoGuard = 0;
         m.Platform.UptimeSeconds = 15;
         m.Platform.SensorRpcState = stopped;
-        CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
+        CHECK(ShowSensorGuardAction(m.Platform) && !SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && CanResetSensorGuard(m.Platform, false));
         CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
         for (const bool japanese : {false, true}) {
             const std::wstring rep = ReportText(m, japanese);
@@ -424,10 +425,29 @@ static void Diagnosis()
         m.Platform.AutoGuard = 1;
         m.Platform.UptimeSeconds = 30;
         m.Platform.SensorRpcState = active;
-        CHECK(ShowSensorGuardAction(m.Platform) && SensorGuardRunningBootGuard(m.Platform) && !CanResetSensorGuard(m.Platform, true));
+        CHECK(ShowSensorGuardAction(m.Platform) && SensorGuardRunningBootGuard(m.Platform) && !CanResetSensorGuard(m.Platform, true) && !CanResetSensorGuard(m.Platform, false));
         CHECK(item(m, sys::kDevSensorRpc).Is == Grade::Warn && check(m, Check::AutoGuard).Is == Grade::Warn);
         m.Platform.UptimeSeconds = kGuardSeconds;
-        CHECK(!SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true));
+        CHECK(!SensorGuardRunningBootGuard(m.Platform) && CanResetSensorGuard(m.Platform, true) && CanResetSensorGuard(m.Platform, false));
+    }
+
+    // Elevated helper exit code round-tripping
+    {
+        const sys::GuardOutcome ok = sys::DecodeGuardExitCode(sys::EncodeGuardExitCode({sys::GuardActionResult::Ok, ERROR_SUCCESS}));
+        CHECK(ok.Result == sys::GuardActionResult::Ok && ok.Error == ERROR_SUCCESS);
+        for (const auto& [res, err] : std::initializer_list<std::pair<sys::GuardActionResult, DWORD>>{
+                 {sys::GuardActionResult::RegistryFailed, ERROR_ACCESS_DENIED},
+                 {sys::GuardActionResult::OpenFailed, ERROR_FILE_NOT_FOUND},
+                 {sys::GuardActionResult::StartFailed, ERROR_GEN_FAILURE}}) {
+            const DWORD code = sys::EncodeGuardExitCode({res, err});
+            CHECK(code != 0 && code != STILL_ACTIVE);
+            const sys::GuardOutcome decoded = sys::DecodeGuardExitCode(code);
+            CHECK(decoded.Result == res && decoded.Error == err);
+        }
+        const sys::GuardOutcome crash = sys::DecodeGuardExitCode(0xC0000005u);
+        CHECK(crash.Result == sys::GuardActionResult::ElevationFailed && crash.Error == 0xC0000005u);
+        const sys::GuardOutcome still = sys::DecodeGuardExitCode(STILL_ACTIVE);
+        CHECK(still.Result == sys::GuardActionResult::ElevationFailed && still.Error == STILL_ACTIVE);
     }
 
     m = good;
@@ -651,7 +671,7 @@ static void TouchWake()
 {
     Settings defaults;
     CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
-    CHECK(std::wstring(kVersion) == L"1.0.0.6");
+    CHECK(std::wstring(kVersion) == L"1.0.0.7");
 
     // Truth table for event-driven proximity subscription (zero idle power).
     CHECK(!NeedProximitySubscription(false, false, false));

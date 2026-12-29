@@ -348,12 +348,27 @@ static void States(int language, int half)
         r.M.Platform.AutoGuard = 1; r.M.Platform.UptimeSeconds = 60; r.M.Guard = {sys::GuardActionResult::StartFailed, ERROR_GEN_FAILURE}; r.M.Copied = -1; r.M.Platform.TestSigning = false; r.M.Platform.DwmMb = 333;
         r.M.Legacy = 7; r.M.Studios = 7; r.M.RateError = -2; r.M.Display.Rates = {60}; r.M.AutoStartFailed = r.M.DwmFailed = r.M.RotationFailed = r.M.Elevated = r.M.InputFailed = true;
         all(L"trouble");
-        for (const auto& outcome : std::initializer_list<sys::GuardOutcome>{{sys::GuardActionResult::Ok, 0}, {sys::GuardActionResult::RegistryFailed, ERROR_ACCESS_DENIED}, {sys::GuardActionResult::OpenFailed, ERROR_FILE_NOT_FOUND}}) {
-            r.M.Guard = outcome;
-            r.M.Platform.AutoGuard = outcome.Result == sys::GuardActionResult::Ok ? 0 : 1;
-            r.M.Platform.SensorRpcState = outcome.Result == sys::GuardActionResult::Ok ? static_cast<DWORD>(EpiRpcListening) : static_cast<DWORD>(EpiRpcAutoBlocked);
-            all(L"guard", kDiagnostics, kDiagnostics);
+        for (const bool elevated : {false, true}) {
+            r.M.Elevated = elevated;
+            for (const auto& outcome : std::initializer_list<sys::GuardOutcome>{
+                     {sys::GuardActionResult::Ok, 0},
+                     {sys::GuardActionResult::Cancelled, ERROR_CANCELLED},
+                     {sys::GuardActionResult::ElevationFailed, ERROR_ACCESS_DENIED},
+                     {sys::GuardActionResult::RegistryFailed, ERROR_ACCESS_DENIED},
+                     {sys::GuardActionResult::OpenFailed, ERROR_FILE_NOT_FOUND}}) {
+                r.M.Guard = outcome;
+                r.M.Platform.AutoGuard = outcome.Result == sys::GuardActionResult::Ok ? 0 : 1;
+                if (elevated) r.M.Platform.SensorRpcState = outcome.Result == sys::GuardActionResult::Ok ? static_cast<DWORD>(EpiRpcListening) : static_cast<DWORD>(EpiRpcAutoBlocked);
+                else r.M.Platform.SensorRpcState.reset();
+                for (const float w : {340.0f, 360.0f, 420.0f, 840.0f, 960.0f, 1500.0f}) {
+                    r.V.Open(kDiagnostics);
+                    r.Size(w, 4000, 0.25f);
+                    r.Draw();
+                    r.Look(L"guard");
+                }
+            }
         }
+        r.M.Elevated = true;
         CHECK(HealthOf(r.M, sys::kDevPort) == sys::Health::Fault && HealthOf(r.M, sys::kDevFlash) == sys::Health::Fault && HealthOf(r.M, sys::kDevGpu) == sys::Health::Online);
         return;
         }
@@ -502,15 +517,19 @@ static void Switches(int part)
         r.Draw();
         CHECK(Find(r, [&] { return r.Last.Diagnose; }) && Find(r, [&] { return r.Last.Copy.find(L"EpiPort 1.0.0.7") != std::wstring::npos; }) && !Find(r, [&] { return r.Last.ClearGuard; }));
         r.M.Platform.AutoGuard = 1;
-        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));                 // only for administrators
+        r.M.Elevated = false;
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));            // non-elevated triggers UAC automatically
+        r.M.Platform.UptimeSeconds = 30;                                    // non-elevated with unknown state: never locked out
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Diagnosing = true;                                              // disabled while check/UAC is in progress
+        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
+        r.M.Diagnosing = false;
         r.M.Elevated = true;
         CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));            // backwards: the DWM button above moves the page
-        r.M.Platform.UptimeSeconds = 30;                                    // fallback heuristic: driver still works on it
-        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
-        r.M.Platform.SensorRpcState = EpiRpcAutoBlocked;                    // live state overrides 3-minute uptime lockout
+        r.M.Platform.SensorRpcState = EpiRpcAutoBlocked;
         CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
         r.M.Elevated = false;
-        CHECK(!Find(r, [&] { return r.Last.ClearGuard; }, true));
+        CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));
         r.M.Elevated = true;
         r.M.Platform.AutoGuard = 0;
         r.M.Platform.SensorRpcState = EpiRpcStopped;                        // stopped even with AutoGuard == 0: enabled immediately
