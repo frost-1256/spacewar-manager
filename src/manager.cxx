@@ -230,11 +230,16 @@ private:
         case WM_COMMAND: Command(LOWORD(wParam)); return 0;
         case WM_DEVICECHANGE: Devices(wParam, reinterpret_cast<const DEV_BROADCAST_HDR*>(lParam)); return TRUE;
         case WM_POWERBROADCAST:
-            if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
+            if (wParam == PBT_APMSUSPEND) {
+                displayOff_ = true;
+                UpdateAudio();
+                UpdateProximityBridge();
+            } else if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
                 const auto* pbs = reinterpret_cast<const POWERBROADCAST_SETTING*>(lParam);
                 if (IsEqualGUID(pbs->PowerSetting, kGuidConsoleDisplayState) && pbs->DataLength >= sizeof(DWORD)) {
                     const DWORD state = *reinterpret_cast<const DWORD*>(pbs->Data);
                     displayOff_ = (state == 0);
+                    UpdateAudio();
                     UpdateProximityBridge();
                 }
             }
@@ -456,9 +461,10 @@ private:
         const bool wanted = NeedProximitySubscription(displayOff_, settings_.Touch.DoubleTapToWake, settings_.Touch.ProximityPocketGuard);
         proximity_.SetActive(wanted);
     }
-    // One capture for both, and none if nobody needs it.
+    // One capture for both, and none if nobody needs it (or while the display is off in standby).
     void UpdateAudio()
     {
+        if (displayOff_) { audio_.Want(false, false); return; }
         const int tab = visible_ ? view_.CurrentTab() : -1;
         const bool lights = settings_.Glyph.On && settings_.Glyph.ActiveMode == led::Mode::Music && (model_.Glyph.Connected || tab == kGlyph);
         const bool motor = settings_.Haptics.Enabled && settings_.Haptics.Music.On && (model_.Haptics.Connected || tab == kHaptics);
