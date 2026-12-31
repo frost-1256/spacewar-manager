@@ -16,6 +16,8 @@ public:
         Hero(u);
         g.JoinColumns();
         Quick(u);
+        g.Section(u.L(L"Cellular", L"モバイル通信"));
+        Cellular(u);
         g.Section(u.L(L"Drivers", L"ドライバー"));
         Drivers(u);
     }
@@ -167,6 +169,60 @@ private:
         case EPIPORT_REVERSE_HOT_BATTERY:
         case EPIPORT_REVERSE_HOT_SOC: return u.L(L"Too warm now", L"本体が高温です");
         default: return u.L(L"Not available now", L"今は使えません");
+        }
+    }
+
+    static void Cellular(Ui& u)
+    {
+        Gui& g = u.G;
+        const sys::CellularInfo& c = u.M.Cellular;
+        const bool registered = c.Present && (c.Registration == sys::RegState::Home || c.Registration == sys::RegState::Roaming || c.Registration == sys::RegState::Partner);
+        std::wstring subtitle;
+        uint32_t subColor = color::Secondary;
+        if (u.M.CellularSwitching) {
+            subtitle = u.L(L"Switching\u2026", L"切替中\u2026");
+            subColor = kAmber;
+        } else if (!c.Present) {
+            subtitle = u.L(L"Modem not detected", L"モデム未検出");
+        } else {
+            if (!c.ProviderName.empty()) subtitle = c.ProviderName;
+            else if (c.Registration == sys::RegState::Searching) subtitle = u.L(L"Searching\u2026", L"検索中\u2026");
+            else if (c.Registration == sys::RegState::Denied) subtitle = u.L(L"Denied", L"圏外（拒否）");
+            else if (c.Registration == sys::RegState::Deregistered) subtitle = u.L(L"No service", L"圏外");
+            else subtitle = u.L(L"SIM ready", L"SIM 待機中");
+            if (!c.DataClass.empty()) subtitle += L" \u00B7 " + c.DataClass;
+            if (c.SignalPercent) subtitle += Ui::Print(L" \u00B7 %d%%", *c.SignalPercent);
+            subColor = registered ? color::Success : color::Secondary;
+        }
+
+        const bool wide = g.Width() >= 520;
+        const auto simButton = [&](int slot, const Rect& cell) {
+            const wchar_t* label = slot == 0 ? L"SIM 1" : L"SIM 2";
+            const bool on = c.Present && c.CurrentSlot == slot;
+            const bool enabled = c.Present && c.SlotSwitchingSupported && c.SlotCount >= 2 &&
+                                 c.SlotStates[slot] != sys::SimSlotState::Empty && !u.M.CellularSwitching;
+            if (g.Button(Gui::Id("dashsim", slot), cell, label, on, enabled, false, 12) && !on) u.Out.SwitchSim = slot;
+        };
+        if (wide) {
+            const Rect r = g.Row(42, 0);
+            const Point center{r.left + 18, (r.top + r.bottom) / 2};
+            g.Circle(center, 16, registered ? color::Display : color::Raised);
+            g.Icon(center.x - 8.1f, center.y - 8.1f, ui::icon::Sim, 1.8f, registered ? color::Bg : c.Present ? color::Primary : color::Muted);
+            const Rect pills{r.right - 160, (r.top + r.bottom) / 2 - 17, r.right, (r.top + r.bottom) / 2 + 17};
+            g.Fit(Rect{r.left + 44, r.top + 2, pills.left - 10, r.top + 21}, c.CurrentSlot >= 0 ? Ui::Print(u.L(L"SIM %d active", L"SIM %d 使用中"), c.CurrentSlot + 1) : std::wstring(u.L(L"Dual-SIM", L"デュアル SIM")), 13, c.Present ? color::Display : color::Secondary, Align::Left, true);
+            g.Fit(Rect{r.left + 44, r.top + 21, pills.left - 10, r.bottom - 1}, subtitle, 12, subColor);
+            simButton(0, Gui::Cell(pills, 0, 2, 6));
+            simButton(1, Gui::Cell(pills, 1, 2, 6));
+        } else {
+            const Rect top = g.Row(38, 8);
+            const Point center{top.left + 16, (top.top + top.bottom) / 2};
+            g.Circle(center, 15, registered ? color::Display : color::Raised);
+            g.Icon(center.x - 8.1f, center.y - 8.1f, ui::icon::Sim, 1.8f, registered ? color::Bg : c.Present ? color::Primary : color::Muted);
+            g.Fit(Rect{top.left + 40, top.top, top.right, top.top + 19}, c.CurrentSlot >= 0 ? Ui::Print(u.L(L"SIM %d active", L"SIM %d 使用中"), c.CurrentSlot + 1) : std::wstring(u.L(L"Dual-SIM", L"デュアル SIM")), 13, c.Present ? color::Display : color::Secondary, Align::Left, true);
+            g.Fit(Rect{top.left + 40, top.top + 19, top.right, top.bottom}, subtitle, 11.5f, subColor);
+            const Rect pills = g.Row(34, 0);
+            simButton(0, Gui::Cell(pills, 0, 2, 6));
+            simButton(1, Gui::Cell(pills, 1, 2, 6));
         }
     }
 

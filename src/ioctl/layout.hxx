@@ -16,6 +16,7 @@
 #include "epiflash_ioctl.h"
 #include "ft3680_ioctl.h"
 #include "episensorrpc_ioctl.h"
+#include "epiufsguard_ioctl.h"
 
 #define EPI_LAYOUT(type, size) static_assert(sizeof(type) == (size), #type)
 #define EPI_FIELD(type, field, offset) static_assert(offsetof(type, field) == (offset), #type "." #field)
@@ -126,6 +127,12 @@ EPI_IOCTL(IOCTL_EPIRPC_STOP, 0x0022E40C);
 EPI_IOCTL(IOCTL_EPIRPC_STATUS, 0x0022E410);
 EPI_IOCTL(IOCTL_EPIRPC_LOG, 0x0022E414);
 EPI_IOCTL(IOCTL_EPIRPC_RESTARTED, 0x0022E418);
+
+// EpiUfsGuard, ABI version 1 (Boot-Start KMDF Disk LowerFilter)
+static_assert(EPIUFSGUARD_ABI_VERSION == 1 && EPIUFSGUARD_MAX_LUNS == 8, "EpiUfsGuard");
+EPI_LAYOUT(EPIUFSGUARD_LUN_STATS, 64);
+EPI_LAYOUT(EPIUFSGUARD_STATS, 576);
+EPI_IOCTL(IOCTL_EPIUFSGUARD_STATS, 0x00226004);
 
 #undef EPI_LAYOUT
 #undef EPI_FIELD

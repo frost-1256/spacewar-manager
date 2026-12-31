@@ -72,9 +72,11 @@ static void Fill(Model* m)
     m->Scanned = true;
     const wchar_t* versions[sys::kDevices] = {L"1.0.0.7", L"1.0.0.1", L"1.0.0.5", L"1.0.0.3", L"1.0.0.3", L"1.0.0.7", L"", L"1.0.0.4", L"1.0.0.1", L"1.1.0.2", L"20.19.41.1",
                                               L"1.0.0.3", L"1.0.0.7", L"1.0.0.5", L"1.0.0.9", L"1.0.0.5", L"1.0.0.6",
+                                              L"1.0.0.12", L"1.0.0.26", L"1.0.0.3",
                                               L"10.0.22621.5", L"3.0.0.1234", L"1.0.1950.0", L"1.0.1950.0"};
     const wchar_t* instances[sys::kDevices] = {L"ROOT\\SYSTEM\\0003", L"ACPI\\QCOM0A8E\\0", L"ROOT\\HIDCLASS\\0000", L"ROOT\\SYSTEM\\0002", L"ROOT\\SYSTEM\\0004", L"ROOT\\CAMERA\\0000", L"", L"ROOT\\SYSTEM\\0001", L"ROOT\\SENSOR\\0000", L"ROOT\\MEDIA\\0000", L"ACPI\\AKAT0001\\0",
                                                L"ROOT\\BIOMETRIC\\0000", L"ROOT\\EPII2C\\0000", L"ACPI\\QCOM0A10\\2", L"ACPI\\QCOM0A10\\6", L"ACPI\\QCOM0A12\\0", L"ACPI\\QCOM0A10\\8",
+                                               L"ACPI\\QCOM0A6A\\0", L"IPAB\\EPIMBB\\0", L"ROOT\\EPIRMTFSMEM\\0",
                                                L"ACPI\\FTSX3680\\0", L"WPSS\\0", L"ACPI\\QCOM0A6B\\0", L"ACPI\\QCOM0A1B\\0"};
     for (int i = 0; i < sys::kDevices; ++i) if (*versions[i]) { m->Devices.Devices[i].State = sys::Health::Online; m->Devices.Devices[i].Version = versions[i]; m->Devices.Devices[i].Instance = instances[i]; }
     for (sys::Health& h : m->Devices.Lenses) h = sys::Health::Online;
@@ -86,6 +88,16 @@ static void Fill(Model* m)
     w.Known = w.TestSigning.emplace(true);
     w.At = kTime; w.DwmMb = 182; w.AutoGuard = 0; w.SleepStudyDisabled = 1; w.HibernateEnabled = 0; w.SlateMode = 0; w.Qci2cStart = 4; w.UptimeSeconds = 7200; w.Windows = L"10.0.26100.4349";
     w.WbioSrvcState = SERVICE_RUNNING; w.FodOverlayState = SERVICE_RUNNING; w.FpEngineAdapter = true; w.QcTreeFsListener = 0;
+    m->Cellular.Known = true; m->Cellular.Present = true; m->Cellular.SlotCount = 2; m->Cellular.CurrentSlot = 0;
+    m->Cellular.SlotStates[0] = sys::SimSlotState::Active; m->Cellular.SlotStates[1] = sys::SimSlotState::Ready;
+    m->Cellular.ProviderName = L"SoftBank"; m->Cellular.ProviderId = L"44020"; m->Cellular.Registration = sys::RegState::Home;
+    m->Cellular.DataClass = L"LTE"; m->Cellular.SignalPercent = 80; m->Cellular.SlotSwitchingSupported = true;
+    m->Cellular.ModemServiceState = SERVICE_RUNNING;
+    m->Ufs.Known = true; m->Ufs.DisableDeleteNotify = 1; m->Ufs.HiberbootEnabled = 0; m->Ufs.LowerFilterPresent = true; m->Ufs.ServiceStart = 0;
+    m->Ufs.LiveStatsOk = true; m->Ufs.ActiveFilterCount = 6; m->Ufs.UfsDisksSeen = 6; m->Ufs.ProtectedLunMask = 0x3E;
+    m->Ufs.UnmapSwallowed = 142; m->Ufs.WriteBlocked = 0; m->Ufs.ModeSenseWpPatched = 37;
+    m->Ufs.HealthOk = true; m->Ufs.FlagsOk = true; m->Ufs.PreEolInfo = uint8_t{0x01}; m->Ufs.LifeTimeEstA = uint8_t{0x02}; m->Ufs.LifeTimeEstB = uint8_t{0x02};
+    m->Ufs.PermanentWpEn = uint8_t{0}; m->Ufs.PowerOnWpEn = uint8_t{1}; m->Ufs.BackgroundOpsEn = uint8_t{1};
     m->AudioText = L"Speakers (Nothing Phone (1) Audio)";
     m->AutoStart = true;
 }
@@ -168,8 +180,10 @@ struct Rig {
         Event e;
         e.What = kind; e.X = x; e.Y = y; e.Touch = touch; e.Delta = delta; e.Code = code;
         const Requests r = V.Run(G, nullptr, e, Now += 0.016, kTime, W, H, &S, M);
-        Last.Changed |= r.Changed; Last.Port |= r.Port; Last.DropLegacy |= r.DropLegacy; Last.OpenCamera |= r.OpenCamera; Last.OpenDisplay |= r.OpenDisplay; Last.OpenSignIn |= r.OpenSignIn;
+        Last.Changed |= r.Changed; Last.Port |= r.Port; Last.DropLegacy |= r.DropLegacy; Last.OpenCamera |= r.OpenCamera; Last.OpenDisplay |= r.OpenDisplay; Last.OpenSignIn |= r.OpenSignIn; Last.OpenCellular |= r.OpenCellular;
         Last.RestartDwm |= r.RestartDwm; Last.Hide |= r.Hide; Last.Exit |= r.Exit; Last.Rescan |= r.Rescan;
+        Last.RefreshUfs |= r.RefreshUfs; Last.QueryUfsElevated |= r.QueryUfsElevated;
+        if (r.SwitchSim) Last.SwitchSim = r.SwitchSim;
         if (r.Hz) Last.Hz = r.Hz;
         if (r.Flash) Last.Flash = r.Flash;
         if (r.Play) Last.Play = r.Play;
@@ -406,6 +420,24 @@ static void States(int language, int half)
                 }
             }
         }
+        // Cellular & UFS Guard states on Dashboard, System, and Diagnostics
+        for (int variant = 0; variant < 6; ++variant) {
+            r.M = good;
+            if (variant == 0) { r.M.Cellular = {}; r.M.Ufs.LiveStatsOk = false; r.M.Ufs.LiveNeedsAdmin = true; r.M.Ufs.HealthOk = false; r.M.Ufs.FlagsOk = false; }
+            else if (variant == 1) { r.M.CellularSwitching = true; r.M.Ufs.PreEolInfo = uint8_t{0x02}; r.M.Ufs.PowerOnWpEn = uint8_t{0}; r.M.Ufs.DisableDeleteNotify = 0; r.M.Ufs.HiberbootEnabled = 1; }
+            else if (variant == 2) { r.M.SimSwitch = {sys::SimSwitchResult::Ok, 1, S_OK, 0}; r.M.Ufs.PreEolInfo = uint8_t{0x03}; r.M.Ufs.WriteBlocked = 5; r.M.UfsQuery = {sys::UfsQueryResult::Cancelled, ERROR_CANCELLED}; }
+            else if (variant == 3) { r.M.SimSwitch = {sys::SimSwitchResult::Denied, 1, E_ACCESSDENIED, 1}; r.M.Cellular.Registration = sys::RegState::Searching; r.M.Cellular.ProviderName.clear(); r.M.UfsQuery = {sys::UfsQueryResult::Failed, ERROR_ACCESS_DENIED}; }
+            else if (variant == 4) { r.M.SimSwitch = {sys::SimSwitchResult::Busy, 1, S_OK, 2}; r.M.Cellular.SlotStates[1] = sys::SimSlotState::Empty; r.M.Ufs.LowerFilterPresent = false; }
+            else { r.M.SimSwitch = {sys::SimSwitchResult::Unsupported, 1, E_NOTIMPL, 3}; r.M.Cellular.DataClass = L"5G NSA"; r.M.Elevated = true; r.M.Ufs.PermanentWpEn = uint8_t{1}; }
+            for (const int tab : {static_cast<int>(kDashboard), static_cast<int>(kSystem), static_cast<int>(kDiagnostics)}) {
+                for (const float w : {340.0f, 420.0f, 960.0f}) {
+                    r.V.Open(tab);
+                    r.Size(w, 4000, 0.25f);
+                    r.Draw();
+                    r.Look(L"cellular_ufs");
+                }
+            }
+        }
         return;
         }
         r.M = good;
@@ -500,6 +532,12 @@ static void Switches(int part)
     CHECK(Find(r, [&] { return !r.S.Glyph.On; }) && Find(r, [&] { return !r.S.Haptics.Enabled; }));
     r.S.Haptics.Enabled = true;
     CHECK(Find(r, [&] { return r.S.Haptics.Music.On; }));
+    CHECK(Find(r, [&] { return r.Last.SwitchSim && *r.Last.SwitchSim == 1; }));
+    r.M.CellularSwitching = true;
+    CHECK(!Find(r, [&] { return r.Last.SwitchSim.has_value(); }));
+    r.M.CellularSwitching = false;
+    r.M.Cellular.SlotStates[1] = sys::SimSlotState::Empty;
+    CHECK(!Find(r, [&] { return r.Last.SwitchSim.has_value(); }));
     } else if (part <= 2) {
         const int tab = part == 1 ? static_cast<int>(kDashboard) : static_cast<int>(kPower);
     // Battery share: on only without a charger, off always.
@@ -551,7 +589,7 @@ static void Switches(int part)
         CHECK(jumped);
         r.Size(420, 4600);
         r.Draw();
-        CHECK(Find(r, [&] { return r.Last.Diagnose; }) && Find(r, [&] { return r.Last.Copy.find(L"EpiPort 1.0.0.7") != std::wstring::npos && r.Last.Copy.find(L"SpacewarFpWbdi 1.0.0.3") != std::wstring::npos && r.Last.Copy.find(L"EpiI2c 1.0.0.7") != std::wstring::npos; }) && !Find(r, [&] { return r.Last.ClearGuard; }));
+        CHECK(Find(r, [&] { return r.Last.Diagnose; }) && Find(r, [&] { return r.Last.Copy.find(L"EpiPort 1.0.0.7") != std::wstring::npos && r.Last.Copy.find(L"SpacewarFpWbdi 1.0.0.3") != std::wstring::npos && r.Last.Copy.find(L"EpiI2c 1.0.0.7") != std::wstring::npos && r.Last.Copy.find(L"EpiIpa 1.0.0.12") != std::wstring::npos && r.Last.Copy.find(L"EpiMbb 1.0.0.26") != std::wstring::npos && r.Last.Copy.find(L"EpiRmtfsMem 1.0.0.3") != std::wstring::npos && r.Last.Copy.find(L"EpiUfsGuard") != std::wstring::npos && r.Last.Copy.find(L"DisableDeleteNotify") != std::wstring::npos && r.Last.Copy.find(L"HiberbootEnabled") != std::wstring::npos && r.Last.Copy.find(L"SoftBank") == std::wstring::npos && r.Last.Copy.find(L"44020") == std::wstring::npos; }) && !Find(r, [&] { return r.Last.ClearGuard; }));
         r.M.Platform.AutoGuard = 1;
         r.M.Elevated = false;
         CHECK(Find(r, [&] { return r.Last.ClearGuard; }, true));            // non-elevated triggers UAC automatically
@@ -598,14 +636,19 @@ static void Switches(int part)
     CHECK(!Find(r, [&] { return r.Last.Flash && r.Last.Flash->What == Kind::Strobe; }));
     } else {
     r.V.Open(kSystem);
-    r.Size(420, 2000);
+    r.Size(420, 3200);
     r.S.App.Language = 1;
     r.Draw();
     CHECK(Find(r, [&] { return r.S.App.Language == 2; }) && !Find(r, [&] { return r.Last.DropLegacy; }));
     r.M.Legacy = 1;
     CHECK(Find(r, [&] { return r.Last.DropLegacy; }) && Find(r, [&] { return r.Last.AutoStart && !*r.Last.AutoStart; }) && Find(r, [&] { return r.Last.Hide; }) && Find(r, [&] { return r.Last.Exit; }));
-    CHECK(Find(r, [&] { return r.Last.OpenDisplay; }) && Find(r, [&] { return r.Last.OpenSignIn; }) && !Find(r, [&] { return r.Last.Rotation.has_value(); }));
+    CHECK(Find(r, [&] { return r.Last.OpenDisplay; }) && Find(r, [&] { return r.Last.OpenSignIn; }) && Find(r, [&] { return r.Last.OpenCellular; }) && !Find(r, [&] { return r.Last.Rotation.has_value(); }));
+    CHECK(Find(r, [&] { return r.Last.SwitchSim && *r.Last.SwitchSim == 1; }));
+    CHECK(Find(r, [&] { return r.Last.RefreshUfs; }) && !Find(r, [&] { return r.Last.QueryUfsElevated; }));
+    r.M.Ufs.LiveStatsOk = false; r.M.Ufs.LiveNeedsAdmin = true;
+    CHECK(Find(r, [&] { return r.Last.QueryUfsElevated; }));
     r.M.Elevated = true;
+    CHECK(Find(r, [&] { return r.Last.RefreshUfs; }));
     CHECK(Find(r, [&] { return r.Last.Rotation && !*r.Last.Rotation; }));
     // It takes two buttons: the first one only asks.
     CHECK(Restarts(kSystem));

@@ -350,6 +350,10 @@ static Model Healthy()
     m.Platform.Known = true; m.Platform.At = 1798423456; m.Platform.TestSigning = true; m.Platform.DwmMb = 200; m.Platform.AutoGuard = 0; m.Platform.SleepStudyDisabled = 1;
     m.Platform.HibernateEnabled = 0; m.Platform.SlateMode = 0; m.Platform.Qci2cStart = 4; m.Platform.UptimeSeconds = 5000; m.Platform.Windows = L"10.0.26100.1";
     m.Platform.WbioSrvcState = SERVICE_RUNNING; m.Platform.FodOverlayState = SERVICE_RUNNING; m.Platform.FpEngineAdapter = true; m.Platform.QcTreeFsListener = 0;
+    m.Ufs.Known = true; m.Ufs.DisableDeleteNotify = 1; m.Ufs.HiberbootEnabled = 0; m.Ufs.LowerFilterPresent = true; m.Ufs.ServiceStart = 0;
+    m.Ufs.LiveStatsOk = true; m.Ufs.ActiveFilterCount = 6; m.Ufs.UfsDisksSeen = 6; m.Ufs.UfsUnresolvedSeen = 0; m.Ufs.ProtectedLunMask = 0x3E;
+    m.Ufs.HealthOk = true; m.Ufs.FlagsOk = true; m.Ufs.PreEolInfo = uint8_t{0x01}; m.Ufs.LifeTimeEstA = uint8_t{0x02}; m.Ufs.LifeTimeEstB = uint8_t{0x02}; m.Ufs.PermanentWpEn = uint8_t{0}; m.Ufs.PowerOnWpEn = uint8_t{1}; m.Ufs.BackgroundOpsEn = uint8_t{1};
+    m.Cellular.Known = true; m.Cellular.Present = true; m.Cellular.SlotCount = 2; m.Cellular.CurrentSlot = 0; m.Cellular.ProviderName = L"SECRET_CARRIER"; m.Cellular.ProviderId = L"99999";
     m.AudioText = L"SECRET speaker"; m.Message = L"SECRET file"; m.Display.Device = L"SECRET";
     return m;
 }
@@ -360,10 +364,10 @@ static void Diagnosis()
     const auto check = [&](const Model& m, Check c) { return run(m).Checks[static_cast<size_t>(c)]; };
     const Model good = Healthy();
     HealthReport r = run(good);
-    CHECK(r.Drivers.size() == sys::kDevices && r.Driver.Ok == 20 && r.Driver.Total() == 20 && r.System.Ok == 9 && r.Ok() == r.Total() && r.Worst() == Grade::Ok);
+    CHECK(r.Drivers.size() == sys::kDevices && r.Driver.Ok == 23 && r.Driver.Total() == 23 && r.System.Ok == 12 && r.Ok() == r.Total() && r.Worst() == Grade::Ok);
     CHECK(item(good, sys::kDevCameraDiag).Is == Grade::Skipped);
     CHECK(run(Model{}).Worst() == Grade::Unknown && run(Model{}).Total() == 0);     // before the first scan nothing is said
-    for (const int id : {sys::kDevFingerprint, sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi}) CHECK(!Doctor::Core(id));
+    for (const int id : {sys::kDevFingerprint, sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi, sys::kDevIpa, sys::kDevMbb, sys::kDevRmtfsMem}) CHECK(!Doctor::Core(id));
     CHECK(Doctor::Core(sys::kDevTouch));
 
     // Each trouble on its own: what it does to its line, and that it does nothing else.
@@ -432,8 +436,8 @@ static void Diagnosis()
         CHECK(item(f, sys::kDevFingerprint).Is == Grade::Ok && item(f, sys::kDevFingerprint).Note == L"running");
     }
 
-    // OSS QUPv3 drivers: optional when absent/disabled, Ok when online, Error on fault
-    for (const int id : {sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi}) {
+    // OSS QUPv3 + cellular drivers: optional when absent/disabled, Ok when online, Error on fault
+    for (const int id : {sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi, sys::kDevIpa, sys::kDevMbb, sys::kDevRmtfsMem}) {
         driver(id, Grade::Skipped, L"not installed (optional)", [id](Model& m) { m.Devices.Devices[id] = {}; });
         driver(id, Grade::Skipped, L"disabled", [id](Model& m) { m.Devices.Devices[id].State = sys::Health::Disabled; m.Devices.Devices[id].Problem = CM_PROB_DISABLED; });
         driver(id, Grade::Error, L"Code 10", [id](Model& m) { m.Devices.Devices[id].State = sys::Health::Fault; m.Devices.Devices[id].Problem = 10; });
@@ -566,10 +570,50 @@ static void Diagnosis()
     for (const bool japanese : {false, true}) {
         const std::wstring text = ReportText(m, japanese);
         CHECK(text.rfind(std::wstring(L"# Spacewar Manager ") + kVersion, 0) == 0);
-        for (const wchar_t* part : {L"26 / 29 OK, 2 WARN, 1 ERR", L"- [ERR] Touch FT3680 1.0.0.7: ", L"- [WARN] EpiSensorRpc AutoGuard: 1", L"- [--] EpiCam: ", L"- [OK] EpiPort 1.0.0.7: ", L"- [OK] SpacewarFpWbdi 1.0.0.7: ", L"Windows: 10.0.26100.1\r\n", L"- [OK] SleepStudyDisabled: 1\r\n"}) CHECK(text.find(part) != std::wstring::npos);
-        for (const wchar_t* part : {L"SECRET", L"\\", L"ROOT", L"ACPI", L"@"}) CHECK(text.find(part) == std::wstring::npos);
+        for (const wchar_t* part : {L"32 / 35 OK, 2 WARN, 1 ERR", L"- [ERR] Touch FT3680 1.0.0.7: ", L"- [WARN] EpiSensorRpc AutoGuard: 1", L"- [--] EpiCam: ", L"- [OK] EpiPort 1.0.0.7: ", L"- [OK] SpacewarFpWbdi 1.0.0.7: ", L"- [OK] EpiIpa 1.0.0.7: ", L"- [OK] EpiMbb 1.0.0.7: ", L"- [OK] EpiRmtfsMem 1.0.0.7: ", L"- [OK] EpiUfsGuard: ", L"- [OK] DisableDeleteNotify: 1\r\n", L"- [OK] HiberbootEnabled: 0\r\n", L"Windows: 10.0.26100.1\r\n", L"- [OK] SleepStudyDisabled: 1\r\n"}) CHECK(text.find(part) != std::wstring::npos);
+        for (const wchar_t* part : {L"SECRET", L"99999", L"\\", L"ROOT", L"ACPI", L"@"}) CHECK(text.find(part) == std::wstring::npos);
         for (size_t i = 0; i < text.size(); ++i) CHECK(text[i] != L'\n' || (i > 0 && text[i - 1] == L'\r'));
         CHECK(std::count(text.begin(), text.end(), L'[') == static_cast<ptrdiff_t>(sys::kDevices) + static_cast<ptrdiff_t>(Check::Count));
+    }
+
+    // UFS Guard & health grading
+    {
+        m = good;
+        m.Ufs.LowerFilterPresent = false;
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn && check(m, Check::UfsGuard).Note.find(L"not installed") != std::wstring::npos);
+        m = good;
+        m.Ufs.ServiceStart = 3;
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn && check(m, Check::UfsGuard).Note.find(L"Boot-Start") != std::wstring::npos);
+        m = good;
+        m.Ufs.LiveStatsOk = false; m.Ufs.LiveNeedsAdmin = true; m.Ufs.HealthOk = false; m.Ufs.FlagsOk = false;
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Ok && check(m, Check::UfsGuard).Note.find(L"admin") != std::wstring::npos);
+        m = good;
+        m.Ufs.ProtectedLunMask = 0x02;
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn);
+        m = good;
+        m.Ufs.PowerOnWpEn = uint8_t{0};
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn && check(m, Check::UfsGuard).Note.find(L"HW WP OFF") != std::wstring::npos);
+        m = good;
+        m.Ufs.PermanentWpEn = uint8_t{1};
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn && check(m, Check::UfsGuard).Note.find(L"PermWP=1") != std::wstring::npos);
+        m = good;
+        m.Ufs.PreEolInfo = uint8_t{0x01};
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Ok && check(m, Check::UfsGuard).Note.find(L"Normal") != std::wstring::npos);
+        m.Ufs.PreEolInfo = uint8_t{0x02};
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Warn && check(m, Check::UfsGuard).Note.find(L"Warning") != std::wstring::npos);
+        m.Ufs.PreEolInfo = uint8_t{0x03};
+        CHECK(check(m, Check::UfsGuard).Is == Grade::Error && check(m, Check::UfsGuard).Note.find(L"Critical") != std::wstring::npos);
+
+        m = good;
+        m.Ufs.DisableDeleteNotify = 0;
+        CHECK(check(m, Check::DisableDeleteNotify).Is == Grade::Warn);
+        m.Ufs.DisableDeleteNotify.reset();
+        CHECK(check(m, Check::DisableDeleteNotify).Is == Grade::Warn);
+        m = good;
+        m.Ufs.HiberbootEnabled = 1;
+        CHECK(check(m, Check::HiberbootEnabled).Is == Grade::Warn);
+        m.Ufs.HiberbootEnabled.reset();
+        CHECK(check(m, Check::HiberbootEnabled).Is == Grade::Warn);
     }
 
     // The real questions to Windows, on this PC
@@ -764,7 +808,7 @@ static void TouchWake()
 {
     Settings defaults;
     CHECK(!defaults.Touch.DoubleTapToWake && defaults.Touch.ProximityPocketGuard);
-    CHECK(std::wstring(kVersion) == L"1.0.0.10");
+    CHECK(std::wstring(kVersion) == L"1.0.0.11");
 
     // Truth table for event-driven proximity subscription (zero idle power).
     CHECK(!NeedProximitySubscription(false, false, false));
@@ -816,6 +860,96 @@ static void TouchWake()
     CHECK(c.State().Status.WakeCount == 4);
 }
 
+static void CellularAndUfs()
+{
+    namespace NO = ABI::Windows::Networking::NetworkOperators;
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_Active) == sys::SimSlotState::Active);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_ActiveEsim) == sys::SimSlotState::Active);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_Off) == sys::SimSlotState::Ready);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_NotReady) == sys::SimSlotState::Ready);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_Empty) == sys::SimSlotState::Empty);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_OffEmpty) == sys::SimSlotState::Empty);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_ActiveEsimNoProfile) == sys::SimSlotState::Empty);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_Error) == sys::SimSlotState::Error);
+    CHECK(sys::MapSlotState(NO::MobileBroadbandSlotState_Unknown) == sys::SimSlotState::Unknown);
+
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_Home) == sys::RegState::Home);
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_Roaming) == sys::RegState::Roaming);
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_Searching) == sys::RegState::Searching);
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_Denied) == sys::RegState::Denied);
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_Deregistered) == sys::RegState::Deregistered);
+    CHECK(sys::MapRegState(NO::NetworkRegistrationState_None) == sys::RegState::None);
+
+    CHECK(sys::MapDataClass(NO::DataClasses_NewRadioStandalone | NO::DataClasses_LteAdvanced) == L"5G SA");
+    CHECK(sys::MapDataClass(NO::DataClasses_NewRadioNonStandalone | NO::DataClasses_LteAdvanced) == L"5G NSA");
+    CHECK(sys::MapDataClass(NO::DataClasses_LteAdvanced) == L"LTE");
+    CHECK(sys::MapDataClass(NO::DataClasses_Hsdpa | NO::DataClasses_Hsupa) == L"HSPA");
+    CHECK(sys::MapDataClass(NO::DataClasses_Umts) == L"UMTS");
+    CHECK(sys::MapDataClass(NO::DataClasses_Custom, L"NR-Custom") == L"NR-Custom");
+    CHECK(sys::MapDataClass(NO::DataClasses_None).empty());
+
+    CHECK(sys::MapSignalBarsToPercent(0) == 0 && sys::MapSignalBarsToPercent(4) == 80 && sys::MapSignalBarsToPercent(5) == 100);
+    CHECK(!sys::MapSignalBarsToPercent(-1).has_value() && !sys::MapSignalBarsToPercent(6).has_value());
+
+    CHECK(sys::MapSwitchStatus(S_OK, NO::MobileBroadbandModemStatus_Success) == sys::SimSwitchResult::Ok);
+    CHECK(sys::MapSwitchStatus(S_OK, NO::MobileBroadbandModemStatus_Busy) == sys::SimSwitchResult::Busy);
+    CHECK(sys::MapSwitchStatus(S_OK, NO::MobileBroadbandModemStatus_NoDeviceSupport) == sys::SimSwitchResult::Unsupported);
+    CHECK(sys::MapSwitchStatus(S_OK, NO::MobileBroadbandModemStatus_OtherFailure) == sys::SimSwitchResult::Failed);
+    CHECK(sys::MapSwitchStatus(E_ACCESSDENIED, 0) == sys::SimSwitchResult::Denied);
+    CHECK(sys::MapSwitchStatus(E_NOINTERFACE, 0) == sys::SimSwitchResult::Unsupported);
+    CHECK(sys::MapSwitchStatus(E_FAIL, 0) == sys::SimSwitchResult::Failed);
+
+    sys::CellularInfo ci;
+    CHECK(!sys::CanSwitchSimSlot(ci, 1, false));
+    ci.Present = true; ci.SlotSwitchingSupported = true; ci.SlotCount = 2; ci.CurrentSlot = 0;
+    ci.SlotStates[0] = sys::SimSlotState::Active; ci.SlotStates[1] = sys::SimSlotState::Ready;
+    CHECK(!sys::CanSwitchSimSlot(ci, 0, false));
+    CHECK(sys::CanSwitchSimSlot(ci, 1, false));
+    CHECK(!sys::CanSwitchSimSlot(ci, 1, true));
+    ci.SlotStates[1] = sys::SimSlotState::Empty;
+    CHECK(!sys::CanSwitchSimSlot(ci, 1, false));
+    ci.SlotStates[1] = sys::SimSlotState::Ready; ci.SlotCount = 1;
+    CHECK(!sys::CanSwitchSimSlot(ci, 1, false));
+    CHECK(sys::CanSwitchSimSlot(sys::CellularInfo{}, 2, false) == false);
+
+    // UFS JSON round-trip & helpers
+    sys::UfsInfo src;
+    src.LiveStatsOk = true; src.ActiveFilterCount = 6; src.UfsDisksSeen = 6; src.UfsUnresolvedSeen = 0;
+    src.ProtectedLunMask = 0x3E; src.UnmapSwallowed = 0x123456789ULL; src.WriteBlocked = 7;
+    src.ModeSenseWpPatched = 42; src.IsWritableBlocked = 3;
+    src.HealthOk = true; src.FlagsOk = true; src.PreEolInfo = uint8_t{0x02}; src.LifeTimeEstA = uint8_t{0x03}; src.LifeTimeEstB = uint8_t{0x01};
+    src.PermanentWpEn = uint8_t{0}; src.PowerOnWpEn = uint8_t{1}; src.BackgroundOpsEn = uint8_t{1};
+    const std::string json = sys::SerializeUfsLive(src);
+    CHECK(json.find('\\') == std::string::npos);
+
+    sys::UfsInfo dst;
+    dst.DisableDeleteNotify = 1; dst.HiberbootEnabled = 0; dst.LowerFilterPresent = true; dst.ServiceStart = 0; dst.LiveNeedsAdmin = true;
+    CHECK(sys::ParseUfsLive(json, &dst));
+    CHECK(dst.DisableDeleteNotify == 1u && dst.HiberbootEnabled == 0u && dst.LowerFilterPresent == true && dst.ServiceStart == 0u);
+    CHECK(!dst.LiveNeedsAdmin && dst.LiveStatsOk && dst.ProtectedLunMask == 0x3E);
+    CHECK(dst.UnmapSwallowed == 0x123456789ULL && dst.WriteBlocked == 7 && dst.ModeSenseWpPatched == 42 && dst.IsWritableBlocked == 3);
+    CHECK(dst.HealthOk && dst.FlagsOk && dst.PreEolInfo == 0x02 && dst.LifeTimeEstA == 0x03 && dst.LifeTimeEstB == 0x01);
+    CHECK(dst.PermanentWpEn == 0 && dst.PowerOnWpEn == 1 && dst.BackgroundOpsEn == 1);
+    CHECK(!sys::ParseUfsLive("{\"format\":\"wrong\"}", &dst));
+    CHECK(!sys::ParseUfsLive("{bad", &dst));
+
+    CHECK(sys::UfsPreEolText(0x01, false).find(L"Normal") != std::wstring::npos);
+    CHECK(sys::UfsPreEolText(0x02, true).find(L"注意") != std::wstring::npos);
+    CHECK(sys::UfsPreEolText(0x03, false).find(L"Critical") != std::wstring::npos);
+    CHECK(sys::UfsLifeTimeText(0x01) == L"0\u201310%");
+    CHECK(sys::UfsLifeTimeText(0x02) == L"10\u201320%");
+    CHECK(sys::UfsLifeTimeText(0x0B) == L">100%");
+    CHECK(sys::UfsLunMaskText(0x3E) == L"0x3E (LUN 1\u20135 R/O)");
+    CHECK(sys::UfsLunMaskText(0x2A) == L"0x2A (LUN 1, 3, 5 R/O)");
+    CHECK(sys::UfsLunMaskText(0x00) == L"0x00");
+
+    // Host smoke checks (no phone required)
+    const sys::CellularInfo hostCell = sys::QueryCellular();
+    CHECK(hostCell.Known);
+    const sys::UfsInfo hostUfs = sys::ReadUfs(false);
+    CHECK(hostUfs.Known);
+}
+
 int main()
 {
     DriverInterlock();
@@ -823,6 +957,7 @@ int main()
     Diagnosis();
     SettingsFile();
     TouchWake();
+    CellularAndUfs();
     GlyphPlaces();
     GlyphControl();
     Sleeping();

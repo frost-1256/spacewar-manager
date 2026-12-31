@@ -24,11 +24,11 @@ set "OUT=%ROOT%\build\test\%1"
 if not exist "%OUT%" mkdir "%OUT%"
 if "%1"=="app" (
   "%KIT%\bin\%VER%\x64\rc.exe" /nologo /I "%KIT%\Include\%VER%\um" /I "%KIT%\Include\%VER%\shared" /fo "%OUT%\manager.res" "%ROOT%\src\manager.rc" || exit /b 1
-  cl /nologo /EHsc /W4 /WX /O2 /MT /std:c++17 /permissive- /utf-8 /DUNICODE /D_UNICODE /Fo"%OUT%\\" /Fe"%OUT%\SpacewarManager.exe" "%ROOT%\src\manager.cxx" "%OUT%\manager.res" ^
+  cl /nologo /EHsc /W4 /WX /O2 /MT /bigobj /std:c++17 /permissive- /utf-8 /DUNICODE /D_UNICODE /Fo"%OUT%\\" /Fe"%OUT%\SpacewarManager.exe" "%ROOT%\src\manager.cxx" "%OUT%\manager.res" ^
    /link /SUBSYSTEM:WINDOWS /MANIFEST:NO kernel32.lib %SYSTEM% || exit /b 1
   exit /b 0
 )
-cl /nologo /EHsc /W4 /WX /O2 /Zi /MT /fsanitize=address /std:c++17 /permissive- /utf-8 /DUNICODE /D_UNICODE /Fo"%OUT%\\" /Fd"%OUT%\\" /Fe"%OUT%\%1.exe" "%ROOT%\tests\%1.cxx" /link /INCREMENTAL:NO kernel32.lib %SYSTEM% || exit /b 1
+cl /nologo /EHsc /W4 /WX /O2 /Zi /MT /bigobj /fsanitize=address /std:c++17 /permissive- /utf-8 /DUNICODE /D_UNICODE /Fo"%OUT%\\" /Fd"%OUT%\\" /Fe"%OUT%\%1.exe" "%ROOT%\tests\%1.cxx" /link /INCREMENTAL:NO kernel32.lib %SYSTEM% || exit /b 1
 if "%1"=="ui_test" (
   if not exist "%ROOT%\build\pictures" mkdir "%ROOT%\build\pictures"
   "%OUT%\%1.exe" "%ROOT%\build\pictures" || exit /b 1

@@ -15,7 +15,7 @@ struct HealthItem {
     std::wstring Name, Version, Note;
     ULONG Problem = 0;                          // CM_PROB_*
 };
-enum class Check { TestSigning, Dwm, AutoGuard, SleepStudy, Hibernate, SlateMode, Qci2c, SocHeat, BatteryHeat, Count };
+enum class Check { TestSigning, Dwm, AutoGuard, SleepStudy, Hibernate, SlateMode, Qci2c, UfsGuard, DisableDeleteNotify, HiberbootEnabled, SocHeat, BatteryHeat, Count };
 
 struct HealthReport {
     std::vector<HealthItem> Drivers, Checks;
@@ -77,6 +77,7 @@ public:
         HealthReport r;
         for (const int id : {sys::kDevPmic, sys::kDevPort, sys::kDevGlyph, sys::kDevHaptics, sys::kDevFlash, sys::kDevCamera, sys::kDevCameraDiag, sys::kDevSensorRpc, sys::kDevSensors, sys::kDevAudio, sys::kDevGpu,
                              sys::kDevFingerprint, sys::kDevQupI2c, sys::kDevQupI2cSpb, sys::kDevQupUart, sys::kDevQupGpi, sys::kDevQupSpi,
+                             sys::kDevIpa, sys::kDevMbb, sys::kDevRmtfsMem,
                              sys::kDevTouch, sys::kDevWifi, sys::kDevBluetooth, sys::kDevAdsp}) r.Drivers.push_back(Driver(id));
         for (int i = 0; i < static_cast<int>(Check::Count); ++i) r.Checks.push_back(System(static_cast<Check>(i)));
         const auto count = [](const std::vector<HealthItem>& items, HealthReport::Sum* sum) {
@@ -119,7 +120,8 @@ private:
         const bool optional = id == sys::kDevCameraDiag ||
                               id == sys::kDevFingerprint ||
                               id == sys::kDevQupI2c || id == sys::kDevQupI2cSpb ||
-                              id == sys::kDevQupUart || id == sys::kDevQupGpi || id == sys::kDevQupSpi;
+                              id == sys::kDevQupUart || id == sys::kDevQupGpi || id == sys::kDevQupSpi ||
+                              id == sys::kDevIpa || id == sys::kDevMbb || id == sys::kDevRmtfsMem;
         if (d.State == sys::Health::Absent) {
             h.Is = optional ? Grade::Skipped : Core(id) ? Grade::Error : Grade::Warn;
             h.Note = id == sys::kDevCameraDiag ? L(L"not needed, only for tests", L"任意（テスト用のドライバー）")
@@ -340,6 +342,66 @@ private:
             else if (!p.Qci2cStart) { h.Is = Grade::Ok; h.Note = L(L"absent (OSS QUP)", L"未導入 / 削除済み（OSS QUP）"); }
             else value(p.Qci2cStart, 4, Grade::Error, Grade::Ok, L(L"risk of a crash", L"突然落ちるおそれ"));
             break;
+        case Check::UfsGuard: {
+            name(L"EpiUfsGuard");
+            const sys::UfsInfo& u = m_.Ufs;
+            if (!u.Known) { h.Note = L(L"checking\u2026", L"確認中\u2026"); break; }
+            Grade g = Grade::Ok;
+            std::wstring note;
+            if (!u.LowerFilterPresent) {
+                g = Grade::Warn;
+                note = L(L"LowerFilters unreadable", L"LowerFilters を読み取れません");
+            } else if (!*u.LowerFilterPresent) {
+                g = Grade::Warn;
+                note = L(L"not installed", L"未導入");
+            } else if (u.ServiceStart && *u.ServiceStart != 0) {
+                g = Grade::Warn;
+                note = Ui::Print(L(L"not Boot-Start (Start=%lu)", L"Boot-Start ではありません（Start=%lu）"), *u.ServiceStart);
+            } else if (u.LiveStatsOk) {
+                note = std::wstring(L(L"Boot-Start, ", L"Boot-Start・")) + sys::UfsLunMaskText(u.ProtectedLunMask);
+                if (u.ActiveFilterCount == 0 || u.UfsDisksSeen == 0 || u.UfsUnresolvedSeen > 0 || (u.ProtectedLunMask & 0x3Eu) != 0x3Eu) {
+                    g = Grade::Warn;
+                }
+            } else {
+                note = u.LiveNeedsAdmin ? L(L"Boot-Start (live stats need admin)", L"Boot-Start（詳細取得は管理者権限が必要）") : L"Boot-Start";
+            }
+            if (u.FlagsOk) {
+                if (u.PowerOnWpEn) {
+                    note += *u.PowerOnWpEn != 0 ? L(L", HW WP ON", L"・HW WP ON") : L(L", HW WP OFF", L"・HW WP OFF");
+                    if (*u.PowerOnWpEn == 0) g = std::max(g, Grade::Warn);
+                }
+                if (u.PermanentWpEn && *u.PermanentWpEn != 0) {
+                    note += L(L", PermWP=1", L"・PermWP=1");
+                    g = std::max(g, Grade::Warn);
+                }
+            }
+            if (u.HealthOk && u.PreEolInfo) {
+                const uint8_t eol = *u.PreEolInfo;
+                if (eol == 0x01) note += L(L", EOL Normal", L"・寿命 正常");
+                else if (eol == 0x02) { note += L(L", EOL Warning", L"・寿命 注意"); g = std::max(g, Grade::Warn); }
+                else if (eol == 0x03) { note += L(L", EOL Critical", L"・寿命 危険"); g = std::max(g, Grade::Error); }
+                else note += L(L", EOL Unknown", L"・寿命 不明");
+            }
+            h.Is = g;
+            h.Note = note;
+            break;
+        }
+        case Check::DisableDeleteNotify: {
+            name(L"DisableDeleteNotify");
+            const sys::UfsInfo& u = m_.Ufs;
+            h.Is = !u.Known ? Grade::Unknown : !u.DisableDeleteNotify ? Grade::Warn : *u.DisableDeleteNotify == 1 ? Grade::Ok : Grade::Warn;
+            h.Note = !u.Known ? L(L"checking\u2026", L"確認中\u2026") : u.DisableDeleteNotify ? std::to_wstring(*u.DisableDeleteNotify) : std::wstring(L(L"not set", L"未設定"));
+            if (h.Is > Grade::Ok) h.Note += L(L" (should be 1): keep TRIM/UNMAP off for UFS safety", L"（推奨 1）: UFS 保護のため TRIM/UNMAP 無効を推奨");
+            break;
+        }
+        case Check::HiberbootEnabled: {
+            name(L"HiberbootEnabled");
+            const sys::UfsInfo& u = m_.Ufs;
+            h.Is = !u.Known ? Grade::Unknown : !u.HiberbootEnabled ? Grade::Warn : *u.HiberbootEnabled == 0 ? Grade::Ok : Grade::Warn;
+            h.Note = !u.Known ? L(L"checking\u2026", L"確認中\u2026") : u.HiberbootEnabled ? std::to_wstring(*u.HiberbootEnabled) : std::wstring(L(L"not set", L"未設定"));
+            if (h.Is > Grade::Ok) h.Note += L(L" (should be 0): disable Fast Startup for dual-boot safety", L"（推奨 0）: デュアルブート保護のため高速スタートアップ無効を推奨");
+            break;
+        }
         case Check::SocHeat: name(L(L"SoC peak temperature", L"SoC の最高温度")); heat(SocPeak(m_), kSocGood, kSocWarn); break;
         default:
             name(L(L"Battery temperature", L"電池の温度"));

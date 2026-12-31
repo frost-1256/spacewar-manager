@@ -13,10 +13,12 @@
 #include "../port/controller.hxx"
 #include "../port/history.hxx"
 #include "../port/notices.hxx"
+#include "../system/cellular.hxx"
 #include "../system/devices.hxx"
 #include "../system/display.hxx"
 #include "../system/platform.hxx"
 #include "../system/shell.hxx"
+#include "../system/ufs.hxx"
 #include "settings.hxx"
 #include "touch_wake.hxx"
 #include <ctime>
@@ -58,6 +60,12 @@ struct Model {
     sys::PlatformInfo Platform;                 // read when the diagnostics page is opened
     bool Diagnosing = false;
     sys::GuardOutcome Guard;
+    sys::CellularInfo Cellular;
+    bool CellularSwitching = false;
+    sys::SimSwitchOutcome SimSwitch;
+    sys::UfsInfo Ufs;
+    bool UfsQuerying = false;
+    sys::UfsQueryOutcome UfsQuery;
     int Copied = 0;                             // the report: 1 it is in the clipboard, -1 it did not work
     uint32_t Legacy = 0, Studios = 0;           // bit n: autostart entry, running window of ui::kLegacyValues[n]
 };
@@ -73,8 +81,10 @@ struct Requests {
     FileDialog Dialog = FileDialog::None;
     int Hz = 0;
     std::optional<bool> AutoStart, Rotation;
-    bool DropLegacy = false, OpenCamera = false, OpenDisplay = false, OpenSignIn = false, RestartDwm = false, Rescan = false;
+    bool DropLegacy = false, OpenCamera = false, OpenDisplay = false, OpenSignIn = false, OpenCellular = false, RestartDwm = false, Rescan = false;
     bool Diagnose = false, ClearGuard = false;
+    std::optional<int> SwitchSim;
+    bool RefreshUfs = false, QueryUfsElevated = false;
     std::wstring Copy;                          // for the clipboard
     std::optional<int> Tab;                     // another page
     bool Hide = false, Exit = false;

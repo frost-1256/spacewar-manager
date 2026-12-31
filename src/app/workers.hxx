@@ -558,6 +558,12 @@ public:
         sys::GuardOutcome Guard;
         sys::PlatformInfo Platform;             // only after Diagnose()
         uint32_t DiagnoseNumber = 0;            // of the last one
+        sys::CellularInfo Cellular;
+        sys::SimSwitchOutcome SimSwitch;
+        uint32_t SimSwitchNumber = 0;
+        sys::UfsInfo Ufs;
+        sys::UfsQueryOutcome UfsQuery;
+        uint32_t UfsQueryNumber = 0;
     };
     ~SystemWorker() override { Join(); }
     void Prepare(HWND window, const ui::Autostart& autostart) { window_ = window; autostart_ = autostart; }
@@ -567,6 +573,9 @@ public:
     // Everything of Scan(), and how Windows is set up. clearGuard: AutoGuard of EpiSensorRpc before that.
     uint32_t Diagnose(bool clearGuard) { const std::lock_guard<std::mutex> lock(mutex_); clear_ = clear_ || clearGuard; scan_ = diagnose_ = true; Poke(); return ++diagnoseNumber_; }
     void SetRotation(bool on) { const std::lock_guard<std::mutex> lock(mutex_); rotation_ = on; Poke(); }
+    uint32_t SwitchSim(int slot) { const std::lock_guard<std::mutex> lock(mutex_); simSlot_ = slot; simSwitch_ = true; Poke(); return ++simSwitchNumber_; }
+    void RefreshUfs() { const std::lock_guard<std::mutex> lock(mutex_); ufsRefresh_ = true; Poke(); }
+    uint32_t QueryUfsElevated() { const std::lock_guard<std::mutex> lock(mutex_); ufsElevated_ = true; Poke(); return ++ufsQueryNumber_; }
     Result Read()
     {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -578,29 +587,71 @@ private:
     {
         std::unique_lock<std::mutex> lock(mutex_);
         Result now;
+        double cellularRefreshAt = 0;
         while (!quit_) {
             const bool scan = scan_, diagnose = diagnose_, clear = clear_;
-            const int hz = hz_;
+            const bool simSwitch = simSwitch_, ufsRefresh = ufsRefresh_, ufsElevated = ufsElevated_;
+            const int hz = hz_, simSlot = simSlot_;
             const uint32_t number = rateNumber_, diagnoseNumber = diagnoseNumber_;
+            const uint32_t simNumber = simSwitchNumber_, ufsNumber = ufsQueryNumber_;
             const std::optional<bool> rotation = rotation_;
-            scan_ = diagnose_ = clear_ = false;
+            scan_ = diagnose_ = clear_ = simSwitch_ = ufsRefresh_ = ufsElevated_ = false;
             hz_ = 0;
             rotation_.reset();
-            if (!scan && hz == 0 && !rotation) { Rest(lock, kForever); continue; }
+            bool delayedCellular = false;
+            if (!scan && hz == 0 && !rotation && !simSwitch && !ufsRefresh && !ufsElevated) {
+                if (cellularRefreshAt > 0) {
+                    const double left = cellularRefreshAt - Now();
+                    if (left <= 0) { cellularRefreshAt = 0; delayedCellular = true; }
+                    else { Rest(lock, left); continue; }
+                } else {
+                    Rest(lock, kForever);
+                    continue;
+                }
+            }
             lock.unlock();
             if (hz != 0) { now.RateError = sys::SetRate(sys::ReadDisplay(window_), hz); now.RateNumber = number; }
             if (rotation) now.RotationFailed = sys::WriteRotation(*rotation) != ERROR_SUCCESS;
             if (diagnose) now.Guard = clear ? (sys::Elevated() ? sys::ResetAndStartSensorRpc() : sys::ResetAndStartSensorRpcElevated(window_)) : sys::GuardOutcome{};
-            now.Display = sys::ReadDisplay(window_);
-            now.Rotation = sys::ReadRotation();
+            if (simSwitch) {
+                now.SimSwitch = sys::SwitchSimSlot(simSlot);
+                now.SimSwitchNumber = simNumber;
+                now.Cellular = sys::QueryCellular();
+                cellularRefreshAt = Now() + 1.5;
+            } else if (delayedCellular) {
+                now.Cellular = sys::QueryCellular();
+            }
+            if (ufsElevated) {
+                sys::ReadUfsRegistry(&now.Ufs);
+                if (sys::Elevated()) {
+                    now.Ufs = sys::ReadUfs(true);
+                    now.UfsQuery = {sys::UfsQueryResult::Ok, ERROR_SUCCESS};
+                } else {
+                    now.UfsQuery = sys::QueryUfsElevated(window_, &now.Ufs);
+                }
+                now.UfsQueryNumber = ufsNumber;
+            } else if (ufsRefresh) {
+                now.Ufs = sys::ReadUfs(true);
+                now.UfsQuery = {};
+            }
+            if (!delayedCellular || scan || diagnose || hz != 0 || rotation || simSwitch || ufsRefresh || ufsElevated) {
+                now.Display = sys::ReadDisplay(window_);
+                now.Rotation = sys::ReadRotation();
+            }
             if (scan) {
                 now.Devices = sys::ScanDevices();
                 now.Legacy = autostart_.Legacy();
                 now.Studios = 0;
                 for (int i = 0; i < ui::kLegacyCount; ++i) if (FindWindowW((std::wstring(ui::kLegacyValues[i]) + L"Window").c_str(), nullptr)) now.Studios |= 1u << i;
+                if (!simSwitch && !delayedCellular) now.Cellular = sys::QueryCellular();
+                if (!ufsRefresh && !ufsElevated) now.Ufs = sys::ReadUfs(true);
                 now.Known = true;
             }
-            if (diagnose) { now.Platform = sys::ReadPlatform(WallTime()); now.DiagnoseNumber = diagnoseNumber; }
+            if (diagnose) {
+                now.Platform = sys::ReadPlatform(WallTime());
+                if (!scan && !ufsRefresh && !ufsElevated) now.Ufs = sys::ReadUfs(true);
+                now.DiagnoseNumber = diagnoseNumber;
+            }
             lock.lock();
             result_ = now;
             lock.unlock();
@@ -613,8 +664,9 @@ private:
     ui::Autostart autostart_;
     Result result_;
     bool scan_ = false, diagnose_ = false, clear_ = false;
-    int hz_ = 0;
-    uint32_t rateNumber_ = 0, diagnoseNumber_ = 0;
+    bool simSwitch_ = false, ufsRefresh_ = false, ufsElevated_ = false;
+    int hz_ = 0, simSlot_ = -1;
+    uint32_t rateNumber_ = 0, diagnoseNumber_ = 0, simSwitchNumber_ = 0, ufsQueryNumber_ = 0;
     std::optional<bool> rotation_;
 };
 

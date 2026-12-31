@@ -10,6 +10,7 @@
 //                Exit code 0: done, 1: refused, 2: wrong usage
 //   --reset-sensor-guard  clear EpiSensorRpc AutoGuard and start it; opens no window.
 //                Exit code encodes GuardOutcome (0: ok, non-zero: tagged failure)
+//   --query-ufs PATH      write live Layer 2/3 UFS status JSON snapshot to PATH; opens no window.
 #include "app/view.hxx"
 #include "app/workers.hxx"
 #include "app/files.hxx"
@@ -36,7 +37,7 @@ constexpr UINT WM_TRAY = WM_APP + 1, WM_SHOW_AGAIN = WM_APP + 2, WM_FILE = WM_AP
                WM_RESIZES = WM_APP + 9;         // answers with the number of render-target Resize() calls, for app_test.py
 constexpr LRESULT kStateHidden = 1, kStateIcon = 2, kStateAutostart = 4, kStateLimit = 8, kStateTimer = 16, kStateAudio = 32;
 constexpr UINT_PTR kFrameTimer = 1, kSaveTimer = 2, kTrayTimer = 3;
-constexpr UINT kMenuOpen = 100, kMenuTorch = 101, kMenuShareOff = 102, kMenuExit = 103, kMenuRate = 110;
+constexpr UINT kMenuOpen = 100, kMenuTorch = 101, kMenuShareOff = 102, kMenuExit = 103, kMenuRate = 110, kMenuSim1 = 120, kMenuSim2 = 121;
 
 ui::Autostart MakeAutostart(const std::wstring& data) { return ui::Autostart(ui::ProgramPath(), data.empty() ? std::wstring() : data + L"\\autostart.hive"); }
 
@@ -348,6 +349,10 @@ private:
         if (r.OpenCamera) (void)sys::Launch(window_, L"microsoft.windows.camera:");
         if (r.OpenDisplay) (void)sys::Launch(window_, L"ms-settings:display");
         if (r.OpenSignIn) (void)sys::Launch(window_, L"ms-settings:signinoptions");
+        if (r.OpenCellular) (void)sys::Launch(window_, L"ms-settings:network-cellular");
+        if (r.SwitchSim) SendSimSwitch(*r.SwitchSim);
+        if (r.RefreshUfs) system_.RefreshUfs();
+        if (r.QueryUfsElevated) { model_.UfsQuerying = true; model_.UfsQuery = {}; ufsQuerySent_ = system_.QueryUfsElevated(); }
         if (r.RestartDwm) { SaveSettings(); model_.DwmFailed = !sys::RestartDwm(window_); }
         // These open windows of their own, not in the middle of an input message.
         if (r.Dialog != FileDialog::None) PostMessageW(window_, WM_FILE, static_cast<WPARAM>(r.Dialog), 0);
@@ -491,6 +496,13 @@ private:
         model_.RateError = DISP_CHANGE_SUCCESSFUL;
         rateSent_ = system_.SetRate(hz);
     }
+    void SendSimSwitch(int slot)
+    {
+        if (!sys::CanSwitchSimSlot(model_.Cellular, slot, model_.CellularSwitching)) return;
+        model_.CellularSwitching = true;
+        model_.SimSwitch = {};
+        simSwitchSent_ = system_.SwitchSim(slot);
+    }
     void ReadThreads()
     {
         if (port_.Read(&model_.Port, &model_.History, &portSeen_)) {
@@ -524,6 +536,12 @@ private:
         model_.Scanned = r.Known;
         model_.Platform = r.Platform;
         model_.Guard = r.Guard;
+        model_.Cellular = r.Cellular;
+        model_.SimSwitch = r.SimSwitch;
+        if (r.SimSwitchNumber == simSwitchSent_) model_.CellularSwitching = false;
+        model_.Ufs = r.Ufs;
+        model_.UfsQuery = r.UfsQuery;
+        if (r.UfsQueryNumber == ufsQuerySent_) model_.UfsQuerying = false;
         if (r.DiagnoseNumber == diagnoseSent_) model_.Diagnosing = false;
         if (r.RateNumber == rateSent_) { model_.WantedHz = 0; model_.RateError = r.RateError; }
     }
@@ -674,6 +692,17 @@ private:
         add(kMenuTorch, model_.TorchOn ? L(L"Flashlight: switch off", L"ライトを消す") : L(L"Flashlight: switch on", L"ライトをつける"), model_.TorchOn, model_.TorchOn || LightBlock(settings_, model_) == boost::Block::None);
         for (int i = 0; i < 3; ++i) add(kMenuRate + static_cast<UINT>(i), std::to_wstring(sys::kRates[i]) + L" Hz", sys::SameRate(display.Hz, sys::kRates[i]), sys::RateFor(display.Rates, sys::kRates[i]) != 0);
         add(kMenuShareOff, L(L"Switch Battery Share off", L"バッテリーシェアを OFF にする"), false, settings_.Port.Reverse);
+        if (model_.Cellular.Present && model_.Cellular.SlotCount >= 2) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            for (int i = 0; i < 2; ++i) {
+                const bool active = model_.Cellular.CurrentSlot == i;
+                std::wstring label = i == 0 ? L"SIM 1" : L"SIM 2";
+                if (active && !model_.Cellular.ProviderName.empty()) label += L" \u00B7 " + model_.Cellular.ProviderName;
+                const bool usable = model_.Cellular.SlotSwitchingSupported && !model_.CellularSwitching &&
+                                    model_.Cellular.SlotStates[i] != sys::SimSlotState::Empty && !active;
+                add(i == 0 ? kMenuSim1 : kMenuSim2, label, active, usable);
+            }
+        }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         add(kMenuExit, L(L"Quit", L"終了"), false, true);
         SetMenuDefaultItem(menu, kMenuOpen, FALSE);
@@ -690,6 +719,8 @@ private:
         else if (id == kMenuExit) DestroyWindow(window_);
         else if (id == kMenuTorch) SendFlash({model_.TorchOn ? flash::Wish::Kind::Off : flash::Wish::Kind::Torch, settings_.Flash.Ma});
         else if (id == kMenuShareOff) { if (settings_.Port.Reverse) { settings_.Port.Reverse = false; SendPort(); } }
+        else if (id == kMenuSim1) SendSimSwitch(0);
+        else if (id == kMenuSim2) SendSimSwitch(1);
         else if (id >= kMenuRate && id < kMenuRate + std::size(sys::kRates)) SendRate(sys::kRates[id - kMenuRate]);
         InvalidateRect(window_, nullptr, FALSE);
     }
@@ -735,7 +766,7 @@ private:
     View view_;
     port::Notifier notifier_;
     motor::RawInputSource input_;
-    uint32_t portSeen_ = 0, portSent_ = 0, flashSent_ = 0, rateSent_ = 0, diagnoseSent_ = 0;
+    uint32_t portSeen_ = 0, portSent_ = 0, flashSent_ = 0, rateSent_ = 0, diagnoseSent_ = 0, simSwitchSent_ = 0, ufsQuerySent_ = 0;
     double historySaved_ = Now();
     // The threads, in an order in which nobody outlives what it uses.
     HapticsWorker haptics_;
@@ -755,7 +786,7 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
 {
     bool tray = false, software = false, resetSensorGuard = false;
     int tab = 0;
-    std::wstring data, autostart;
+    std::wstring data, autostart, queryUfsPath;
     for (int i = 1; i < __argc; ++i) {
         const std::wstring option = __wargv[i];
         if (option == L"--tray" || option == L"--minimized") tray = true;
@@ -764,7 +795,9 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         if (option == L"--data" && i + 1 < __argc) data = __wargv[++i];
         if (option == L"--autostart") autostart = i + 1 < __argc ? __wargv[++i] : L"?";
         if (option == L"--reset-sensor-guard") resetSensorGuard = true;
+        if (option == L"--query-ufs" && i + 1 < __argc) queryUfsPath = __wargv[++i];
     }
+    if (!queryUfsPath.empty()) return sys::WriteUfsSnapshotFile(queryUfsPath) ? 0 : 1;
     if (resetSensorGuard) return static_cast<int>(sys::EncodeGuardExitCode(sys::ResetAndStartSensorRpc()));
     if (!data.empty()) CreateDirectoryW(data.c_str(), nullptr);
     if (!autostart.empty()) {

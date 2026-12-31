@@ -25,6 +25,7 @@ namespace sys {
 enum class Health { Absent, Online, Disabled, Fault };
 enum DeviceIndex { kDevPort, kDevPmic, kDevGlyph, kDevHaptics, kDevFlash, kDevCamera, kDevCameraDiag, kDevSensorRpc, kDevSensors, kDevAudio, kDevGpu,
                    kDevFingerprint, kDevQupI2c, kDevQupI2cSpb, kDevQupUart, kDevQupGpi, kDevQupSpi,
+                   kDevIpa, kDevMbb, kDevRmtfsMem,
                    kDevTouch, kDevWifi, kDevBluetooth, kDevAdsp, kDevices };
 struct DeviceId { const wchar_t* Name; const wchar_t* Hardware[2]; const wchar_t* Service; };    // Service: another way to find it, or null
 inline constexpr DeviceId kIds[] = {
@@ -45,6 +46,9 @@ inline constexpr DeviceId kIds[] = {
     {L"EpiUart", {nullptr, nullptr}, L"EpiUart"},
     {L"EpiGpi", {nullptr, nullptr}, L"EpiGpi"},
     {L"EpiSpi", {nullptr, nullptr}, L"EpiSpi"},
+    {L"EpiIpa", {L"ACPI\\QCOM0A6A", nullptr}, L"EpiIpa"},
+    {L"EpiMbb", {L"ROOT\\EPIMBB", L"IPAB\\EPIMBB"}, L"EpiMbb"},
+    {L"EpiRmtfsMem", {L"ROOT\\EPIRMTFSMEM", nullptr}, L"EpiRmtfsMem"},
     {L"Touch FT3680", {L"ACPI\\FTSX3680", L"ACPI\\VEN_FTSX&DEV_3680"}, nullptr},
     {L"Wi-Fi WCN6750", {L"WPSS\\VEN_QCOM&DEV_0A28", nullptr}, nullptr},
     {L"Bluetooth", {L"ACPI\\QCOM0A6B", L"ACPI\\VEN_QCOM&DEV_0A6B"}, nullptr},
