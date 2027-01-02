@@ -8,7 +8,7 @@ An independent open-source project. Not affiliated with Nothing or Qualcomm.
 > **Warning: switch Battery Share off before you plug in a USB-PD charger.** On the Nothing Phone (1), plugging one in while reverse wireless
 > charging was on switched the phone off at once. The app shows this warning while Battery Share is on; the driver looks only once a second.
 
-**Status:** `v1.0.0.10` — Live-verified on Nothing Phone (1) (Windows 11 ARM64) with `EpiPort 1.0.0.8`, `EpiGlyph 1.0.0.5`, `EpiHaptics 1.0.0.3`, `EpiFlash 1.0.0.3`, `EpiCamAvs 1.0.0.7`, `EpiSensorRpc 1.0.0.4`, `EpiSensors 1.0.0.1`, `EpiAudio 1.1.0.2`, Epinephrine Adreno 642L, Windows Hello Fingerprint (`SpacewarFpWbdi 1.0.0.3` + `SpacewarFodOverlay`), and OSS QUPv3 (`EpiI2c 1.0.0.7`, `EpiI2cSpb 1.0.0.5`, `EpiUart 1.0.0.9`, `EpiGpi 1.0.0.5`, `EpiSpi 1.0.0.6`).
+**Status:** `v1.0.0.12` — Live-verified on Nothing Phone (1) running Windows 11 ARM64 **22H2 and 26H2 (`26300.10253`)** with `EpiPort 1.0.0.8`, `EpiGlyph 1.0.0.5`, `EpiHaptics 1.0.0.3`, `EpiFlash 1.0.0.3`, `EpiCamAvs 1.0.0.9`, `EpiSensorRpc 1.0.0.6`, `EpiSensors 1.0.0.1`, `EpiAudio 1.3.0.6`, `EpiUfsGuard`, `spacewar-modem` Dual-SIM switcher, Epinephrine Adreno 642L, Windows Hello Fingerprint (`SpacewarFpWbdi 1.0.0.5` + `SpacewarFodOverlay`), and OSS QUPv3 (`EpiI2c 1.0.0.9`, `EpiI2cSpb 1.0.0.11`, `EpiUart 1.0.0.11`, `EpiGpi 1.0.0.7`, `EpiSpi 1.0.0.8`). Includes 3-layer UFS Storage Guard & Health status (`v1.0.0.11`) and Glyph AudioHub loopback pause on display-off/suspend (`v1.0.0.12`).
 
 ## Pages
 
